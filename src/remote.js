@@ -23,7 +23,7 @@ const waiting = new Map(); // id -> { cmd, since } (čeká na připojení OBS)
 const handled = new Set();
 // vyřízené povely si pamatujeme jen posledních 500 (jinak by seznam rostl celé dny)
 const markHandled = (id) => {
-  markHandled(id);
+  handled.add(id);
   if (handled.size > 500) handled.delete(handled.values().next().value);
 };
 let loop = 0; // číslo běhu dotazování (po stop/start nesmí běžet dva najednou)
