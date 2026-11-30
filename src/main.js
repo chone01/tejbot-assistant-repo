@@ -658,6 +658,7 @@ multi.events.on("status", () => pushState());
 handle("multiSave", async (patch) => {
   try {
     await multi.save(patch && typeof patch === "object" ? patch : {});
+    multi.events.emit("saved");
     return { ok: true, state: fullState() };
   } catch (e) {
     return { ok: false, message: String((e && e.message) || e).slice(0, 200), state: fullState() };

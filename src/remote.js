@@ -6,6 +6,7 @@ const obs = require("./obs");
 const api = require("./api");
 const { tr } = require("./i18n");
 const { buildScenes } = require("./scenes");
+const multi = require("./multistream");
 
 const L = (cs, en) => tr(config.get().lang, cs, en);
 // s připojeným OBS se ptá každých 5 s (panel v OBS čeká na start streamu), bez OBS jen každých 30 s – šetří server
@@ -208,6 +209,13 @@ function reportScenes() {
         /* OBS se právě odpojuje */
       }
     }
+    // multistream bez klíčů: jen které platformy jsou zapnuté a mají klíč
+    try {
+      const v = multi.view();
+      st.multi = { enabled: !!v.enabled, platforms: Object.entries(v.targets).filter(([, t]) => t.on && t.hasKey).map(([k]) => k), missing: Object.entries(v.targets).filter(([, t]) => t.on && !t.hasKey).map(([k]) => k) };
+    } catch {
+      /* bez multistreamu */
+    }
     try {
       await api.obsState(st);
     } catch {
@@ -216,8 +224,10 @@ function reportScenes() {
   }, 1500);
 }
 obs.events.on("scenes", reportScenes);
+multi.events.on("saved", reportScenes);
 
 module.exports = {
+  reportScenes,
   start() {
     if (running) return;
     running = true;
