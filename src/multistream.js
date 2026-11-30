@@ -36,7 +36,14 @@ function ffmpegPath() {
 }
 
 const cfg = () => config.get().multi;
-const targets = () => Object.entries(cfg().targets || {}).filter(([k, t]) => PLATFORMS[k] && t && t.on && t.key);
+// které platformy web povolil (YouTube je zatím jen pro testery); bez odpovědi webu platí vše
+let allow = { youtube: true };
+const setAllow = (o) => {
+  allow = { ...allow, ...o };
+  events.emit("status");
+};
+const allowed = (k) => !(k === "youtube" && allow.youtube === false);
+const targets = () => Object.entries(cfg().targets || {}).filter(([k, t]) => PLATFORMS[k] && allowed(k) && t && t.on && t.key);
 const setStatus = (p) => {
   status = { ...status, ...p };
   events.emit("status");
@@ -232,7 +239,7 @@ function view() {
     enabled: !!c.enabled,
     upload: c.upload || null,
     ffmpeg: !!ffmpegPath(),
-    targets: Object.fromEntries(Object.keys(PLATFORMS).map((k) => {
+    targets: Object.fromEntries(Object.keys(PLATFORMS).filter(allowed).map((k) => {
       const t = (c.targets || {})[k] || {};
       return [k, { on: !!t.on, hasKey: !!t.key, server: t.server || "", defaultServer: PLATFORMS[k].server, name: PLATFORMS[k].name }];
     })),
@@ -284,4 +291,4 @@ obs.events.on("state", (st) => {
 
 /** běží teď stream přes multistream? (ukončení aplikace by ho shodilo) */
 const liveViaUs = () => !!obs.state().streaming && (!!proc || status.mode === "direct") && !!cfg().enabled;
-module.exports = { events, PLATFORMS, view, save, sync, uploadTest, obsBitrate, liveViaUs, restore: restoreObs, stop: () => ((want = false), killRelay()) };
+module.exports = { events, PLATFORMS, setAllow, view, save, sync, uploadTest, obsBitrate, liveViaUs, restore: restoreObs, stop: () => ((want = false), killRelay()) };

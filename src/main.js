@@ -166,6 +166,7 @@ async function refreshMe() {
         config.save();
         premium = r.data.premium;
         tester = r.data.tester === true;
+        multi.setAllow({ youtube: r.data.youtube !== false });
         webState = "ok";
       } else if (webState === "unknown") webState = "offline";
     } catch {
