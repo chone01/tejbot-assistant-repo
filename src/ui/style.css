@@ -345,3 +345,5 @@ body { background: var(--bg); }
 .switch input:checked + span { transform: translateX(16px); background: #0a0d05; }
 .warnbox { margin: 0 0 14px; }
 @media (max-width: 900px) { .modes { grid-template-columns: 1fr; } }
+
+.testerpill { display: inline-block; vertical-align: middle; margin-left: 8px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.45); background: rgba(34, 211, 238, 0.12); }

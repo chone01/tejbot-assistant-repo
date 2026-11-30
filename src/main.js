@@ -21,6 +21,7 @@ let win = null;
 let tray = null;
 let quitting = false;
 let premium = { active: false, until: null, lifetime: false };
+let tester = false;
 let webState = "unknown"; // ok | offline | unpaired
 let lastClips = [];
 let hotkeyErrors = [];
@@ -150,7 +151,7 @@ function registerHotkeys() {
 /** Zeptá se webu, ke kterému kanálu aplikace patří a jestli má Premium */
 async function refreshMe() {
   const cfg = config.get();
-  const before = `${webState}|${!!premium.active}`;
+  const before = `${webState}|${!!premium.active}|${tester}`;
   if (!cfg.token) webState = "unpaired";
   else {
     try {
@@ -164,13 +165,14 @@ async function refreshMe() {
         cfg.channel = r.data.channel;
         config.save();
         premium = r.data.premium;
+        tester = r.data.tester === true;
         webState = "ok";
       } else if (webState === "unknown") webState = "offline";
     } catch {
       if (webState !== "ok") webState = "offline"; // krátký výpadek internetu nic nevypíná
     }
   }
-  if (before !== `${webState}|${!!premium.active}`) applyState();
+  if (before !== `${webState}|${!!premium.active}|${tester}`) applyState();
   pushState();
 }
 
@@ -202,6 +204,7 @@ function fullState() {
     site: api.SITE,
     web: webState,
     premium,
+    tester,
     config: { ...cfg, token: undefined, obs: { ...cfg.obs, password: cfg.obs.password ? "••••••" : "" }, multi: undefined },
     // multistream bez klíčů ke streamu
     multi: multi.view(),

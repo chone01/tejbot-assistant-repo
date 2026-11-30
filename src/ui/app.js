@@ -226,7 +226,7 @@ function tabHome() {
     const locked = !PREM() && !isFreeAction(run);
     return `<button class="act ${main ? "main" : ""} ${locked ? "locked" : ""}" data-run="${run}">${chip(icon, main ? "" : locked ? "gold" : "cyan")}<span>${label}<br /><span class="muted">${locked ? `${ic("crown")} Premium` : sub}</span></span></button>`;
   };
-  return `<div class="head"><h1>${t("Ahoj", "Hi")}, ${esc(S.config.channel.name)} 👋</h1><p class="muted">${t("Aplikace běží u hodin i po zavření okna, aby fungovaly klávesové zkratky a hlasové povely.", "The app keeps running in the tray after you close the window so hotkeys and voice commands work.")}</p></div>
+  return `<div class="head"><h1>${t("Ahoj", "Hi")}, ${esc(S.config.channel.name)} 👋${S.tester ? ` <span class="testerpill">🧪 TESTER</span>` : ""}</h1><p class="muted">${t("Aplikace běží u hodin i po zavření okna, aby fungovaly klávesové zkratky a hlasové povely.", "The app keeps running in the tray after you close the window so hotkeys and voice commands work.")}</p></div>
   <div class="grid">
     ${PREM() ? `<div class="stat premium"><div class="k">${ic("crown")} TejBot</div><div class="v"><span class="dot ok"></span><span class="t">Premium${until ? ` · ${esc(until)}` : ""}</span></div></div>` : `<div class="stat"><div class="k">${ic("crown")} TejBot</div><div class="v"><span class="dot"></span><span class="t">${t("Zdarma", "Free")} · <a data-open="/dashboard/${esc(S.config.channel.id)}/premium">Premium ›</a></span></div></div>`}
     <div class="stat"><div class="k">${ic("obs")} OBS</div><div class="v"><span class="dot ${oc}"></span><span class="t">${ol}${S.obs.streaming ? ` · <b class="livetxt">${t("ŽIVĚ", "LIVE")}</b>` : ""}</span></div></div>
