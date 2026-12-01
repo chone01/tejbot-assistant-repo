@@ -43,12 +43,40 @@ function pick(sessions, windows) {
     .filter((s) => allowed[s.group])
     .sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   const s = playing[0];
-  return s ? { title: s.title, artist: s.artist || "", app: s.app, playing: true } : null;
+  if (!s) return null;
+  const out = { title: s.title, artist: s.artist || "", app: s.app, playing: true };
+  // obal (malý JPEG) a čas skladby, když je přehrávač dává (Spotify, prohlížeče)
+  if (typeof s.cover === "string" && s.cover.length > 100 && s.cover.length < 60000) out.cover = "data:image/jpeg;base64," + s.cover;
+  if (s.dur > 0 && s.pos >= 0) {
+    out.duration_s = Number(s.dur);
+    out.position_s = Number(s.pos);
+    out.seen = Date.now();
+  }
+  return out;
 }
 
+/** Aktuální skladba i s právě platnou pozicí (pozice se dopočítá z hodin, ať není zastaralá) */
+function fresh(c) {
+  if (!c || c.duration_s == null) return c;
+  const { seen, ...rest } = c;
+  return { ...rest, position_s: Math.min(c.duration_s, Math.max(0, Math.round(c.position_s + (Date.now() - seen) / 1000))) };
+}
+
+let lastJump = 0;
 function update(next) {
   const same = (a, b) => (!a && !b) || (a && b && a.title === b.title && a.artist === b.artist && a.app === b.app);
-  if (same(current, next)) return;
+  if (same(current, next)) {
+    if (!current || !next) return;
+    const coverAppeared = !current.cover && !!next.cover;
+    // přetočení skladby: pozice se liší od očekávané o víc než pár sekund
+    const jumped = next.position_s != null && current.position_s != null && Math.abs(next.position_s - fresh(current).position_s) > 4 && Date.now() - lastJump > 3000;
+    current = next;
+    if (coverAppeared || jumped) {
+      lastJump = Date.now();
+      events.emit("track", current);
+    }
+    return;
+  }
   current = next;
   events.emit("track", current);
 }
@@ -104,7 +132,7 @@ function pollLinux() {
 
 module.exports = {
   events,
-  current: () => current,
+  current: () => fresh(current),
   available: () => available,
   classify,
   start() {
