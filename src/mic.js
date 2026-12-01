@@ -67,7 +67,7 @@ async function status() {
     const filters = await listFilters(source);
     const mine = filters.filter(ours);
     const mon = await obs.call("GetInputAudioMonitorType", { inputName: source }).catch(() => null);
-    return { ...base, ready: true, applied: mine.length > 0, bypass: mine.length > 0 && mine.every((f) => f.filterEnabled === false), others: filters.filter((f) => !ours(f)).length, monitoring: !!mon && mon.monitorType !== "OBS_MONITORING_TYPE_NONE" };
+    return { ...base, ready: true, applied: mine.length > 0, bypass: mine.length > 0 && mine.every((f) => f.filterEnabled === false), others: filters.filter((f) => !ours(f)).length, othersOn: filters.filter((f) => !ours(f) && f.filterEnabled !== false).length, monitoring: !!mon && mon.monitorType !== "OBS_MONITORING_TYPE_NONE" };
   } catch (e) {
     return { ...base, error: e && e.code === "NO_OBS" ? L("OBS není připojené.", "OBS isn't connected.") : String((e && e.message) || e) };
   }
@@ -142,9 +142,17 @@ async function revert() {
   for (const name of cfg.mic.disabled || []) await obs.call("SetSourceFilterEnabled", { sourceName: source, filterName: name, filterEnabled: true }).catch(() => {});
   // poslech vracíme jen když ho zapnula aplikace (vlastní poslech streamera nevypínáme)
   if (cfg.mic.monitorSet) await obs.call("SetInputAudioMonitorType", { inputName: source, monitorType: cfg.mic.prevMonitor || "OBS_MONITORING_TYPE_NONE" }).catch(() => {});
-  cfg.mic = { ...cfg.mic, disabled: [], monitorSet: false };
+  cfg.mic = { ...cfg.mic, disabled: [], monitorSet: false, disableOthers: false };
   config.save();
   return { ok: true, message: L("Vráceno. Mikrofon v OBS je jako před presetem.", "Reverted. The microphone in OBS is as it was before the preset.") };
+}
+
+/** Zapamatuje volby na stránce (preset, posuvníky, vypínání ostatních filtrů), bez zásahu do OBS. Bez toho se po restartu vrátí výchozí. */
+function save(preset, values, disableOthers) {
+  const cfg = config.get();
+  cfg.mic = { ...cfg.mic, preset: String(preset || "custom").slice(0, 60), values: clean(values), disableOthers: !!disableOthers };
+  config.save();
+  return { ok: true, message: "" };
 }
 
 /** Obalí akci: chyby vrátí jako srozumitelnou zprávu */
@@ -156,4 +164,4 @@ const safe = (fn) => async (...args) => {
   }
 };
 
-module.exports = { clean, status, apply: safe(apply), bypass: safe(bypass), monitor: safe(monitor), revert: safe(revert), PRESETS, FIELDS };
+module.exports = { clean, save, status, apply: safe(apply), bypass: safe(bypass), monitor: safe(monitor), revert: safe(revert), PRESETS, FIELDS };

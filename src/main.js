@@ -693,6 +693,7 @@ handle("obsAutoSetup", async () => {
 });
 // presety mikrofonu (filtry v OBS)
 handle("micStatus", () => mic.status());
+handle("micSave", (preset, values, disableOthers) => mic.save(preset, values, disableOthers));
 handle("micApply", (preset, values, disableOthers) => (isPrem() ? mic.apply(preset, values, disableOthers) : { ok: false, message: PREMIUM_MSG() }));
 handle("micBypass", (on) => mic.bypass(!!on));
 handle("micMonitor", (on) => mic.monitor(!!on));

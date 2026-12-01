@@ -637,6 +637,7 @@ function tabMic() {
     <div class="row sp"><h2 style="margin:0">${chip("sliders")}${t("Preset", "Preset")}<span class="tag ${state[0] === "ok" ? "ok" : ""}"><span class="dot ${state[0]}"></span>${state[1]}</span></h2><button class="btn sm ghost" id="micreload">${ic("refresh")} ${t("Obnovit", "Refresh")}</button></div>
     <h3 style="margin-top:18px">1 · ${t("Vyber preset", "Pick a preset")}</h3>
     <div class="presets">${M.presets.map((p) => `<button class="preset ${p.key === mpreset ? "sel" : ""}" data-micpreset="${p.key}"><b>${esc(t(p.cs, p.en))}</b><span class="muted small">${esc(t(p.descCs, p.descEn))}</span></button>`).join("")}${P.mine.map(presetBtn).join("")}</div>
+    <div class="note" style="margin-top:14px"><span>${ic("info")}</span><span><b>${t("Právě v OBS:", "Right now in OBS:")}</b> ${M.applied ? (M.bypass ? t("preset Assistenta je přepnutý do „bez presetu“", "the Assistant preset is bypassed") : t("preset Assistenta je zapnutý", "the Assistant preset is on")) : t("preset Assistenta je vypnutý", "the Assistant preset is off")} · ${t(`tvoje vlastní filtry: ${M.othersOn} zapnutých z ${M.others}`, `your own filters: ${M.othersOn} on of ${M.others}`)}<br /><span class="muted small">${t("Assistent po startu sám nic nepřepíná. Změní se to jen tlačítky „Použít v OBS“ a „Vrátit zpět“.", "The Assistant never changes anything by itself at startup. Only the “Apply in OBS” and “Revert” buttons change it.")}</span></span></div>
     <h3 style="margin-top:20px">2 · ${t("Dolaď si ho", "Fine-tune it")}</h3>
     <div class="sliders">${M.fields.map(slider).join("")}</div>
     <label class="check" style="margin-top:12px"><input type="checkbox" id="micothers" ${M.disableOthers ? "checked" : ""} /><span><b>${t("Vypnout moje ostatní filtry na mikrofonu", "Turn off my other microphone filters")}</b><br /><span class="muted small">${t(`Nesmažou se, jen se vypnou, ať se úpravy nesčítají. Teď jich tam máš: ${M.others}.`, `They aren't deleted, just turned off so effects don't stack. You have ${M.others} there now.`)}</span></span></label>
@@ -1050,6 +1051,16 @@ function bind() {
     toast(await tb.call(name, ...args));
     await loadMic();
   };
+  // volby na stránce se pamatují i bez „Použít v OBS“ (po restartu zůstanou, jak je nastavíš)
+  let micKeepT = 0;
+  const micKeep = () => {
+    clearTimeout(micKeepT);
+    micKeepT = setTimeout(() => {
+      const box = document.querySelector("#micothers");
+      void tb.call("micSave", mpreset, mv, box ? box.checked : M && M.disableOthers);
+    }, 300);
+  };
+  on("#micothers", "change", () => micKeep());
   const micLive = () => {
     if (!M || !M.applied) return;
     clearTimeout(micTimer);
@@ -1066,6 +1077,7 @@ function bind() {
     mpreset = p.key;
     mv = { ...p.v };
     render();
+    micKeep();
     micLive();
   });
   on("[data-mic]", "input", (el) => {
@@ -1074,6 +1086,7 @@ function bind() {
     mpreset = mpreset || "custom";
     const out = document.querySelector(`[data-micval="${f.key}"]`);
     if (out) out.textContent = `${mv[f.key]} ${f.unit}`;
+    micKeep();
     micLive();
   });
   on("[data-mypreset]", "click", (el) => {
