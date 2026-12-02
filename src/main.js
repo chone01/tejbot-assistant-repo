@@ -184,11 +184,7 @@ function applyState() {
   if (enabled()) {
     obs.start();
     remote.start();
-    if (isPrem()) media.start();
-    else {
-      media.stop();
-      void api.nowPlaying(null, true).catch(() => {});
-    }
+    media.start(); // Co poslouchám je zdarma
   } else {
     obs.stop();
     media.stop();
@@ -226,7 +222,7 @@ function fullState() {
 // ------------------------------------------------------------ hudba -> web
 let lastSent = 0;
 async function sendTrack(changed) {
-  if (!isPrem() || !config.get().music.enabled) return;
+  if (!config.get().music.enabled) return;
   try {
     await api.nowPlaying(media.current(), changed);
     lastSent = Date.now();
@@ -537,10 +533,8 @@ handle("saveSettings", (patch) => {
   }
   if (patch.music) {
     cfg.music = { enabled: patch.music.enabled !== false, sources: { ...cfg.music.sources, ...(patch.music.sources || {}) } };
-    if (isPrem()) {
-      media.start();
-      if (!cfg.music.enabled) void api.nowPlaying(null, true).catch(() => {});
-    }
+    media.start();
+    if (!cfg.music.enabled) void api.nowPlaying(null, true).catch(() => {});
   }
   if (patch.voice) {
     const v = patch.voice;

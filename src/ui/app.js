@@ -74,9 +74,9 @@ const ICONS = {
 };
 const ic = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 const chip = (n, tone = "") => `<span class="chip ${tone}">${ic(n)}</span>`;
-// Aplikace je zdarma; Premium odemyká ovládání OBS a webu zkratkou, hlas, hudbu, presety a odkazy od pomocníků
+// Aplikace je zdarma; Premium odemyká ovládání OBS a webu zkratkou, hlas, presety a odkazy od pomocníků
 const PREM = () => !!(S && S.premium && S.premium.active);
-const PREM_TABS = ["mic", "music"];
+const PREM_TABS = ["mic"];
 const isFreeAction = (key) => (S.actions.find((a) => a.key === key) || {}).free === true;
 const premTag = () => `<span class="tag gold">${ic("crown")} Premium</span>`;
 function lockCard(text) {
