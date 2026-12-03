@@ -183,7 +183,7 @@ function screenSetup() {
 const NAV = () => [
   ["", [["home", "home", t("Přehled", "Overview")]]],
   [t("Stream", "Stream"), [["stream", "radio", t("Vysílání a multistream", "Streaming & multistream")], ["clips", "film", t("Klipy", "Clips")], ["obs", "monitorup", t("Do OBS", "To OBS")]]],
-  [t("Zvuk", "Sound"), [["mic", "sliders", t("Mikrofon", "Microphone")], ["music", "music", t("Hudba ve streamu", "Music on stream")]]],
+  [t("Zvuk", "Sound"), [["mic", "sliders", t("Mikrofon", "Microphone")], ["music", "music", t("Hudba ve streamu", "Music on stream")], ["ytaudio", "radio", t("Zvuk pro YouTube", "Sound for YouTube")]]],
   [t("Ovládání", "Control"), [["controls", "keyboard", t("Zkratky a hlas", "Hotkeys & voice")]]],
   [t("Aplikace", "App"), [["settings", "settings", t("Nastavení a OBS", "Settings & OBS")]]],
 ];
@@ -719,6 +719,32 @@ function tabPresets(part) {
   </div>`;
 }
 
+let ytS = null; // stav stránky „Zvuk pro YouTube“
+let ytMsg = "";
+async function loadYt() {
+  ytS = await tb.call("ytStatus");
+  render();
+}
+function tabYtAudio() {
+  const y = ytS;
+  const ex = new Set(y ? y.exclude : []);
+  const list = !y
+    ? `<p class="muted">${t("Načítám…", "Loading…")}</p>`
+    : !y.connected
+      ? `<p class="soft">${t("OBS není připojené. Připoj ho v Nastavení a OBS.", "OBS is not connected. Connect it in Settings & OBS.")}</p>`
+      : `<div class="stack">${y.inputs.map((i, n) => `<label class="check"><input type="checkbox" data-ytx="${n}" ${ex.has(i.name) ? "checked" : ""} /><span><b>${esc(i.name)}</b></span></label>`).join("") || `<p class="muted">${t("V OBS nejsou žádné zdroje zvuku.", "There are no audio sources in OBS.")}</p>`}</div>
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="ytapply">${ic("check")} ${t("Nastavit zvukové stopy v OBS", "Set up audio tracks in OBS")}</button></div>
+      ${ytMsg ? `<p class="muted small" style="margin-top:8px">${esc(ytMsg)}</p>` : ""}`;
+  const plug = y && y.plugin
+    ? `<p class="ok">${ic("check")} ${t("Doplněk Multiple RTMP outputs je nainstalovaný.", "The Multiple RTMP outputs plugin is installed.")}</p>`
+    : `<p class="soft">${t("Doplněk Multiple RTMP outputs v OBS nenalezen.", "The Multiple RTMP outputs plugin was not found in OBS.")}</p><div class="row" style="margin-top:8px"><button class="btn" id="ytplug">${ic("download")} ${t("Doplnit doplněk", "Get the plugin")}</button></div>`;
+  return `<div class="head"><h1>${t("Zvuk pro YouTube", "Sound for YouTube")}</h1><p class="muted">${t("YouTube blokuje cizí hudbu. Vyber, co se nemá dostat na YouTube – Kick a Twitch dál uslyší všechno.", "YouTube blocks other people's music. Pick what must not reach YouTube – Kick and Twitch still hear everything.")}</p></div>
+  <div class="card"><h2>${chip("music")}${t("Co nemá jít na YouTube", "What must not go to YouTube")}</h2>
+    <p class="soft">${t("Typicky hudba (Spotify), písničky od diváků, Media share a hlasové oznámení.", "Typically music (Spotify), viewer song requests, Media share and spoken alerts.")}</p>${list}</div>
+  <div class="card"><h2>${chip("radio")}${t("Doplněk do OBS", "OBS plugin")}</h2>${plug}
+    <ol class="soft" style="margin:10px 0 0 18px"><li>${t("Stáhni a nainstaluj doplněk Multiple RTMP outputs (stránka se otevře).", "Download and install the Multiple RTMP outputs plugin (the page opens).")}</li><li>${t("Restartuj OBS – objeví se panel „Multiple output“.", "Restart OBS – a “Multiple output” dock appears.")}</li><li>${t("Přidej výstup pro YouTube, vlož klíč a v něm vyber zvukovou stopu 2.", "Add an output for YouTube, paste the key and choose audio track 2 in it.")}</li><li>${t("V multistreamu v Assistentovi YouTube vypni (pošle ho doplněk).", "Turn YouTube off in the Assistent multistream (the plugin sends it).")}</li></ol></div>`;
+}
+
 function tabMusic() {
   const m = S.config.music;
   const src = [
@@ -783,13 +809,19 @@ function tabSettings() {
   </div>`;
 }
 
+let updLater = "";
+function updBanner() {
+  if (!S.update || S.update.status !== "ready" || updLater === S.update.version) return "";
+  return `<div class="updbar"><span>${ic("download")} ${t("Je tu nová verze", "A new version is available")} <b>${esc(S.update.version)}</b></span><span class="row"><button class="btn sm primary" id="updnow">${t("Nainstalovat a restartovat", "Install and restart")}</button><button class="btn sm gh" id="updlater">${t("Později", "Later")}</button></span></div>`;
+}
+
 function render() {
   if (!S) return;
   document.documentElement.lang = S.config.lang;
   if (S.web === "unpaired") return paint(screenPair()), bind();
   if (S.web === "offline" || S.web === "unknown") return paint(screenOffline()), bind();
   if (!S.config.setupDone) return paint(screenSetup()), bind();
-  const body = !PREM() && PREM_TABS.includes(tab) ? lockedTab(tab) : ({ home: tabHome, stream: tabStream, clips: tabClips, obs: tabObsLinks, mic: tabMic, music: tabMusic, controls: tabControls, settings: tabSettings }[tab] || tabHome)();
+  const body = !PREM() && PREM_TABS.includes(tab) ? lockedTab(tab) : ({ home: tabHome, stream: tabStream, clips: tabClips, obs: tabObsLinks, mic: tabMic, music: tabMusic, ytaudio: tabYtAudio, controls: tabControls, settings: tabSettings }[tab] || tabHome)();
   const ch = S.config.channel;
   // překreslení nesmí okno posunout nahoru (třeba po uložení)
   const prevMain = document.querySelector(".main");
@@ -806,7 +838,7 @@ function render() {
       <div class="chan">${ch.avatar ? `<img src="${esc(ch.avatar)}" alt="" />` : `<span class="ava">${esc((ch.name || "?").slice(0, 1).toUpperCase())}</span>`}<span style="min-width:0"><span class="nm" style="display:block">${esc(ch.name)}</span>${PREM() ? `<span class="pr">${ic("crown")} PREMIUM</span>` : `<span class="pr free">${t("ZDARMA", "FREE")}</span>`}</span></div>
       <div class="minis"><span class="mini" title="OBS"><span class="dot ${oc}"></span>OBS</span><span class="mini" title="${t("Hlasové povely", "Voice commands")}"><span class="dot ${S.voice.status === "listening" ? "ok" : S.config.voice.enabled ? "warn" : ""}"></span>${t("Hlas", "Voice")}</span><span class="mini" title="${t("Hudba", "Music")}"><span class="dot ${S.track ? "ok" : ""}"></span>${t("Hudba", "Music")}</span></div>
     </div>
-  </aside><div class="mainwrap"><div class="topbar drag"><span class="crumb">Tejbot Assistent <span>›</span> <b>${cur ? cur[2] : ""}</b></span></div><main class="main"><div class="page" id="pg-${tab}">${body}</div></main></div>`);
+  </aside><div class="mainwrap"><div class="topbar drag"><span class="crumb">Tejbot Assistent <span>›</span> <b>${cur ? cur[2] : ""}</b></span></div>${updBanner()}<main class="main"><div class="page" id="pg-${tab}">${body}</div></main></div>`);
   if (keep && document.querySelector(".main").scrollTop !== keep) document.querySelector(".main").scrollTop = keep;
   bind();
 }
@@ -884,6 +916,7 @@ async function openTab(k) {
   }
   if (k === "controls") cmds = S.config.commands.map((c) => ({ ...c }));
   if (k === "controls" || k === "obs" || k === "mic") lists = await tb.call("obsLists");
+  if (k === "ytaudio") void loadYt();
   if (k === "stream" && !upTest.kbps) void tb.call("obsBitrate").then((kb) => ((upTest.kbps = kb), render()));
   if (k === "mic") {
     void loadMic();
@@ -1166,6 +1199,15 @@ function bind() {
   // nastavení
   on("#checkupdate", "click", () => tb.call("checkUpdate"));
   on("#installupdate", "click", () => tb.call("installUpdate"));
+  on("#ytplug", "click", () => tb.call("ytPluginPage"));
+  on("#ytapply", "click", async () => {
+    const ex = [...document.querySelectorAll("[data-ytx]")].filter((c) => c.checked).map((c) => ytS.inputs[+c.dataset.ytx].name);
+    const r = await tb.call("ytApply", ex);
+    ytMsg = r.ok ? t(`Hotovo, upraveno zdrojů: ${r.count}.`, `Done, sources updated: ${r.count}.`) : t("Nepovedlo se – zkontroluj připojení OBS.", "Failed – check the OBS connection.");
+    await loadYt();
+  });
+  on("#updnow", "click", () => tb.call("installUpdate"));
+  on("#updlater", "click", () => ((updLater = S.update.version), render()));
   on("#uninstall", "click", async () => {
     if (!(await ask(t("Odinstalovat Tejbot Assistent?", "Uninstall Tejbot Assistent?"), t("Aplikace se zavře a smaže se i její nastavení. Klipy zůstanou.", "The app will close and its settings will be deleted. Clips stay."), t("Odinstalovat", "Uninstall"), true))) return;
     const r = await tb.call("uninstall");

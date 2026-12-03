@@ -347,3 +347,7 @@ body { background: var(--bg); }
 @media (max-width: 900px) { .modes { grid-template-columns: 1fr; } }
 
 .testerpill { display: inline-block; vertical-align: middle; margin-left: 8px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.45); background: rgba(34, 211, 238, 0.12); }
+
+/* oznámení o nové verzi */
+.updbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 30px 8px; padding: 9px 14px; border-radius: 12px; background: color-mix(in srgb, var(--accent, #8b5cf6) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent, #8b5cf6) 45%, transparent); font-size: 13px; flex-shrink: 0; }
+.updbar > span:first-child { display: flex; align-items: center; gap: 8px; }

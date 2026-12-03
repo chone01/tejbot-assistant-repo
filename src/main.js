@@ -1,5 +1,5 @@
 // Tejbot Assistent - hlavní část aplikace (ikona u hodin, okno, klávesové zkratky)
-const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, globalShortcut, shell, nativeImage, protocol, net, session } = require("electron");
+const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, globalShortcut, shell, nativeImage, protocol, net, session, powerMonitor, Notification } = require("electron");
 const { pathToFileURL } = require("url");
 const path = require("path");
 const fs = require("fs");
@@ -16,6 +16,7 @@ const remote = require("./remote");
 const pngtuber = require("./pngtuber");
 const obsSetup = require("./obs-setup");
 const multi = require("./multistream");
+const ytaudio = require("./ytaudio");
 
 let win = null;
 let tray = null;
@@ -102,6 +103,7 @@ function buildTray() {
       { label: L("Otevřít Tejbot Assistent", "Open Tejbot Assistent"), click: showWindow },
       { label: L("Uložit klip", "Save a clip"), enabled: enabled(), click: () => runAction("clip", "") },
       { label: L("Otevřít složku s klipy", "Open the clips folder"), click: () => actions.run("open_clips") },
+      ...(update.status === "ready" ? [{ label: L(`Nainstalovat verzi ${update.version} a restartovat`, `Install version ${update.version} and restart`), click: installNow }] : []),
       { type: "separator" },
       { label: L("Ukončit", "Quit"), click: () => ((quitting = true), app.quit()) },
     ])
@@ -679,6 +681,24 @@ handle("obsLists", async () => {
     return { inputs: [], scenes: [] };
   }
 });
+handle("ytStatus", async () => {
+  try {
+    return { ...(await ytaudio.status()), exclude: config.get().ytaudio.exclude };
+  } catch {
+    return { connected: false, inputs: [], plugin: ytaudio.pluginInstalled(), exclude: config.get().ytaudio.exclude };
+  }
+});
+handle("ytApply", async (exclude) => {
+  const ex = (Array.isArray(exclude) ? exclude : []).filter((x) => typeof x === "string").slice(0, 100);
+  config.get().ytaudio.exclude = ex;
+  config.save();
+  try {
+    return await ytaudio.apply(ex);
+  } catch {
+    return { ok: false, count: 0 };
+  }
+});
+handle("ytPluginPage", () => shell.openExternal(ytaudio.PLUGIN_PAGE));
 handle("obsReconnect", () => obs.reconnect());
 // tlačítko „Nastavit automaticky“: najde (a případně zapne) WebSocket v OBS a vyplní heslo
 handle("obsAutoSetup", async () => {
@@ -806,13 +826,36 @@ function setupUpdater() {
     updater.on("update-downloaded", (i) => {
       setUpdate({ status: "ready", version: i.version, percent: 100 });
       send("toast", { ok: true, message: L("Nová verze je stažená. Nainstaluješ ji v Nastavení.", "A new version is downloaded. Install it in Settings.") });
+      notifyUpdate(i.version);
     });
     updater.on("error", (e) => setUpdate({ status: "error", error: String((e && e.message) || e).split("\n")[0].slice(0, 200) }));
+    const recheck = () => update.status !== "ready" && update.status !== "downloading" && updater.checkForUpdates().catch(() => {});
     updater.checkForUpdates().catch(() => {});
-    setInterval(() => update.status !== "ready" && update.status !== "downloading" && updater.checkForUpdates().catch(() => {}), 6 * 60 * 60 * 1000);
+    setInterval(recheck, 60 * 60 * 1000); // každou hodinu
+    powerMonitor.on("resume", () => setTimeout(recheck, 15000)); // po probuzení počítače
   } catch {
     updater = null;
   }
+}
+let notifiedVersion = "";
+function notifyUpdate(version) {
+  buildTray();
+  if (notifiedVersion === version || !Notification.isSupported()) return;
+  notifiedVersion = version;
+  const n = new Notification({
+    title: L("Je tu nová verze Tejbot Assistent", "A new Tejbot Assistent version is out"),
+    body: L(`Verze ${version} je připravená.`, `Version ${version} is ready.`),
+    actions: [{ type: "button", text: L("Nainstalovat a restartovat", "Install and restart") }],
+    closeButtonText: L("Později", "Later"),
+  });
+  n.on("action", () => installNow());
+  n.on("click", showWindow);
+  n.show();
+}
+function installNow() {
+  if (!updater || update.status !== "ready") return;
+  quitting = true;
+  updater.quitAndInstall(true, true);
 }
 handle("checkUpdate", async () => {
   if (!updater) return setUpdate({ status: "error", error: L("Aktualizace fungují jen v nainstalované aplikaci.", "Updates only work in the installed app.") });
@@ -824,11 +867,7 @@ handle("checkUpdate", async () => {
     /* chybu ukáže událost "error" */
   }
 });
-handle("installUpdate", () => {
-  if (!updater || update.status !== "ready") return;
-  quitting = true;
-  updater.quitAndInstall(true, true); // tiše nainstaluje a aplikaci znovu spustí
-});
+handle("installUpdate", () => installNow()); // tiše nainstaluje a aplikaci znovu spustí
 
 // ------------------------------------------------------------ start
 /**
