@@ -607,6 +607,14 @@ handle("streamSearch", async (q) => {
     return [];
   }
 });
+handle("streamMatch", async (name) => {
+  try {
+    const r = await api.stream({ action: "match", name: String(name || "").slice(0, 80) });
+    return (r.ok && r.data && Array.isArray(r.data.platforms) && r.data.platforms) || [];
+  } catch {
+    return [];
+  }
+});
 handle("goLive", async (o) => {
   const opt = o && typeof o === "object" ? o : {};
   if (!obs.state().connected) return { ok: false, message: L("OBS není připojené. Je spuštěné a má zapnutý WebSocket server?", "OBS isn't connected. Is it running with the WebSocket server enabled?") };
@@ -616,7 +624,12 @@ handle("goLive", async (o) => {
   let warn = "";
   if (opt.changed && (title || cat)) {
     try {
-      const r = await api.stream({ action: "set", title, category_id: cat ? cat.id : "" });
+      // kategorie na dalších platformách (Kick/Twitch), které si streamer vybral v okně
+      const per = {};
+      for (const [p, v] of Object.entries(opt.per && typeof opt.per === "object" ? opt.per : {})) {
+        if ((p === "kick" || p === "twitch") && v && v.id) per[p] = { category_id: String(v.id).slice(0, 40), category_name: String(v.name || "").slice(0, 80) };
+      }
+      const r = await api.stream({ action: "set", title, category_id: cat ? cat.id : "", category_name: cat ? cat.name : "", per, remember: opt.remember !== false });
       const d = (r && r.data) || {};
       if (!r.ok || !d.ok) {
         const st = Number(d.status) || 0;

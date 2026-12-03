@@ -1283,6 +1283,32 @@ async function openGoLive(opts) {
   const rec = S.config.golive || { record: false, recent: [] };
   let cat = null;
   let orig = { title: "", cat: "" };
+  let matches = []; // kategorie na dalších platformách
+  let per = {}; // platforma -> vybraná kategorie
+  let remember = true;
+  const PN = { kick: "Kick", twitch: "Twitch" };
+  const drawMatch = () => {
+    const box = $("#gl-match");
+    if (!matches.length || !cat) return (box.hidden = true);
+    box.hidden = false;
+    const asked = matches.some((x) => x.status === "ask" && per[x.platform]);
+    box.innerHTML = `<div class="mh">${t("Kategorie na platformách", "Category on each platform")}</div>
+      ${matches.map((x) => `<div class="mr"><span class="mp">${PN[x.platform] || esc(x.platform)}</span>${x.status === "sure" ? `<span class="mn">${esc(x.category.name)}</span><span class="ok small">${x.memory ? t("✓ z paměti", "✓ remembered") : t("✓ nalezeno samo", "✓ found automatically")}</span>` : x.status === "ask" ? `<span class="mn warn">${per[x.platform] ? esc(per[x.platform].name) : t("Vyber, která sedí", "Pick the right one")}</span><span class="${per[x.platform] ? "ok" : "warn"} small">${per[x.platform] ? "✓" : t("⚠ nejisté", "⚠ unsure")}</span>` : `<span class="mn bad">${t("Nenalezeno", "Not found")}</span>`}</div>${x.status === "ask" ? `<div class="mo">${x.options.map((o, i) => `<button class="btn sm ${per[x.platform] && per[x.platform].id === o.id ? "primary" : ""}" data-mo="${x.platform}:${i}">${esc(o.name)}</button>`).join("")}<button class="btn sm ${per[x.platform] ? "" : "primary"}" data-mo="${x.platform}:-">${t("Nechat beze změny", "Leave unchanged")}</button></div>` : ""}${x.status === "none" ? `<p class="muted small" style="margin:2px 0 6px 64px">${t("Kategorie tam zůstane, jaká je teď. Název se změní normálně.", "The category there stays as it is. The title changes as usual.")}</p>` : ""}`).join("")}
+      ${asked ? `<label class="check" style="margin-top:6px"><input type="checkbox" id="gl-rem" ${remember ? "checked" : ""} /><span>${t("Pamatovat si volbu příště", "Remember this choice next time")}</span></label>` : ""}`;
+    const rm = box.querySelector("#gl-rem");
+    if (rm) rm.addEventListener("change", () => (remember = rm.checked));
+  };
+  const findMatches = async (c) => {
+    matches = [];
+    per = {};
+    drawMatch();
+    if (!c || String(c.id) === orig.cat) return;
+    const list = await tb.call("streamMatch", c.name);
+    if (cat !== c) return; // mezitím vybral jinou
+    matches = list;
+    for (const x of list) if (x.status === "sure") per[x.platform] = x.category;
+    drawMatch();
+  };
   let timer = null;
   const catHtml = (c) => `${c.thumbnail ? `<img src="${esc(c.thumbnail)}" alt="" />` : `<span class="noimg">${ic("film")}</span>`}<span>${esc(c.name)}</span>`;
   m.innerHTML = `<div class="mbox wide" role="dialog" aria-modal="true">
@@ -1295,6 +1321,7 @@ async function openGoLive(opts) {
     <div id="gl-cat" class="catsel"></div>
     <input type="text" id="gl-q" placeholder="${t("Hledat kategorii (třeba Just Chatting, Minecraft…)", "Search a category (e.g. Just Chatting, Minecraft…)")}" />
     <div id="gl-res" class="catlist"></div>
+    <div id="gl-match" class="matchbox" hidden></div>
     ${rec.recent && rec.recent.length ? `<div class="recent"><span class="muted small">${t("Naposledy:", "Recent:")}</span>${rec.recent.map((c, i) => `<button class="btn sm" data-recent="${i}">${esc(c.name)}</button>`).join("")}</div>` : ""}
     ${S.multi && S.multi.enabled && multiCount() ? `<label class="f" style="margin-top:12px">${t("Vysílat na", "Stream to")}</label><div class="pchips">${platChips()}</div><p class="muted small" style="margin-top:4px">${t("Multistream je zapnutý – stream půjde na všechny tyhle platformy. Změníš to ve Vysílání a multistreamu.", "Multistream is on – the stream goes to all these platforms. Change it under Streaming & multistream.")}</p>` : ""}
     <label class="check" style="margin-top:8px${live ? ";display:none" : ""}"><input type="checkbox" id="gl-rec" ${rec.record && !live ? "checked" : ""} /><span>${t("Spustit i nahrávání (záznam pro Trim editor)", "Start recording too (a recording for the Trim editor)")}</span></label>
@@ -1313,12 +1340,23 @@ async function openGoLive(opts) {
     $("#gl-cat").innerHTML = c ? `<span class="catitem on">${catHtml(c)}</span>` : `<span class="muted small">${t("Bez kategorie", "No category")}</span>`;
     $("#gl-res").innerHTML = "";
     $("#gl-q").value = "";
+    void findMatches(c);
   };
   const count = () => ($("#gl-cnt").textContent = `${$("#gl-title").value.length}/140`);
   m.addEventListener("click", (e) => {
     if (e.target === m || e.target.closest('[data-a="0"]')) return close();
     const r = e.target.closest("[data-res]");
     if (r) setCat(JSON.parse(r.dataset.res));
+    const mo = e.target.closest("[data-mo]");
+    if (mo) {
+      const [p, i] = mo.dataset.mo.split(":");
+      const x = matches.find((y) => y.platform === p);
+      if (x) {
+        if (i === "-") delete per[p];
+        else per[p] = x.options[Number(i)];
+        drawMatch();
+      }
+    }
     const rc = e.target.closest("[data-recent]");
     if (rc) setCat(rec.recent[Number(rc.dataset.recent)]);
   });
@@ -1342,7 +1380,7 @@ async function openGoLive(opts) {
     b.innerHTML = `${ic("refresh")} ${live ? t("Ukládám…", "Saving…") : t("Spouštím…", "Starting…")}`;
     const title = $("#gl-title").value.trim();
     const changed = title !== orig.title || (cat ? String(cat.id) : "") !== orig.cat;
-    const r = await tb.call("goLive", { title, category: cat, record: $("#gl-rec").checked, changed });
+    const r = await tb.call("goLive", { title, category: cat, record: $("#gl-rec").checked, changed, per, remember });
     toast(r);
     if (r.ok) close();
     else {
