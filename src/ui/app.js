@@ -721,9 +721,56 @@ function tabPresets(part) {
 
 let ytS = null; // stav stránky „Zvuk pro YouTube“
 let ytMsg = "";
+let ytInfo = null; // co jde zjistit před instalací doplňku
+let ytInst = null; // průběh instalace: { phase, pct, error }
+let ytConfirm = false;
 async function loadYt() {
   ytS = await tb.call("ytStatus");
+  ytInfo = await tb.call("ytInstallInfo");
   render();
+}
+async function ytRun(closeObs) {
+  ytConfirm = false;
+  ytInst = { phase: "download", pct: 0 };
+  render();
+  await tb.call("ytInstall", closeObs);
+  await loadYt();
+}
+const YT_ERR = () => ({
+  streaming: t("OBS teď vysílá. Doplněk nainstaluj až po konci streamu.", "OBS is streaming right now. Install the plugin after the stream ends."),
+  old_obs: t("Tvoje OBS je starší než 32.1, pro něj tu není vhodná verze doplňku. Otevři stránku doplňku a nainstaluj ho podle návodu.", "Your OBS is older than 32.1 and there is no suitable plugin version for it. Open the plugin page and install it from there."),
+  obs_running: t("OBS ještě běží. Zavři ho a zkus to znovu.", "OBS is still running. Close it and try again."),
+  close: t("OBS se nepodařilo zavřít. Zavři ho ručně a zkus to znovu.", "OBS could not be closed. Close it yourself and try again."),
+  checksum: t("Stažený soubor nesedí s kontrolním součtem, nic se neinstalovalo.", "The downloaded file does not match its checksum, nothing was installed."),
+  download: t("Stažení se nepovedlo. Zkontroluj internet a zkus to znovu.", "The download failed. Check your internet and try again."),
+  installer: t("Instalace se nepovedla (možná je potřeba souhlas správce Windows). Zkus stránku doplňku.", "Installation failed (Windows may need administrator approval). Try the plugin page."),
+  busy: t("Instalace už běží.", "An installation is already running."),
+  platform: t("Instalace v aplikaci funguje jen ve Windows.", "In-app installation only works on Windows."),
+});
+function ytPluginCard(y) {
+  const i = ytInfo || {};
+  const page = `<button class="btn" id="ytplug">${ic("external")} ${t("Otevřít stránku doplňku", "Open the plugin page")}</button>`;
+  if (ytInst && ytInst.phase !== "done" && ytInst.phase !== "error") {
+    const ph = ["download", "verify", "close", "install", "restart"];
+    const names = { download: t("Stažení z GitHubu", "Download from GitHub"), verify: t("Ověření souboru (kontrolní součet)", "File check (checksum)"), close: t("Zavření OBS", "Closing OBS"), install: t("Instalace do OBS…", "Installing into OBS…"), restart: t("Znovu spustit OBS", "Restarting OBS") };
+    const at = ph.indexOf(ytInst.phase);
+    return `<div class="stack">${ph.filter((k) => k !== "close" || at >= 2).map((k, n) => `<div class="row" style="gap:8px"><span class="${ph.indexOf(k) < at ? "ok" : ""}">${ph.indexOf(k) < at ? ic("check") : n + 1 + "."}</span><span class="${ph.indexOf(k) > at ? "muted" : ""}">${names[k]}${k === "download" && at === 0 ? ` ${ytInst.pct} %` : ""}</span></div>`).join("")}</div>`;
+  }
+  const err = ytInst && ytInst.phase === "error" ? `<p class="error" style="margin-top:8px">${esc(YT_ERR()[ytInst.error] || "")}</p>` : "";
+  if (y && y.plugin) {
+    return `<p class="ok">${ic("check")} ${t("Doplněk Multiple RTMP outputs je nainstalovaný.", "The Multiple RTMP outputs plugin is installed.")}</p>
+    <p class="muted small" style="margin-top:6px">${t("V OBS se objeví panel „Multiple output“. Přidej v něm výstup pro YouTube (klíč a zvuková stopa 2) – návod níže.", "A “Multiple output” dock appears in OBS. Add an output for YouTube there (key and audio track 2) – see the steps below.")}</p>
+    ${i.supported ? `<div class="row" style="margin-top:8px"><button class="btn sm gh" id="ytuninst">${t("Odinstalovat doplněk", "Uninstall the plugin")}</button></div>` : ""}${err}`;
+  }
+  if (!i.supported) return `<p class="soft">${t("Doplněk Multiple RTMP outputs v OBS nenalezen.", "The Multiple RTMP outputs plugin was not found in OBS.")}</p><div class="row" style="margin-top:8px">${page}</div>`;
+  if (ytConfirm) {
+    return `<h3 style="margin:0 0 6px">${t("Zavři OBS a nainstaluj", "Close OBS and install")}</h3><p class="soft">${t("OBS teď běží. Pro instalaci se musí zavřít, jinak se doplněk nenačte. Windows se může zeptat na souhlas správce.", "OBS is running. It has to be closed for the installation, otherwise the plugin will not load. Windows may ask for administrator approval.")}</p>
+    <div class="row" style="margin-top:10px"><button class="btn primary" id="ytgo">${t("Zavřít OBS a nainstalovat", "Close OBS and install")}</button><button class="btn gh" id="ytcancel">${t("Zrušit", "Cancel")}</button></div>`;
+  }
+  const note = i.tooOld ? YT_ERR().old_obs : i.streaming ? YT_ERR().streaming : "";
+  return `<p class="soft">${t("Doplněk Multiple RTMP outputs v OBS nenalezen.", "The Multiple RTMP outputs plugin was not found in OBS.")}${i.build ? ` <span class="muted">(${t("nabídnu verzi", "version offered")} ${esc(i.build)}${i.obsVersion ? `, OBS ${esc(i.obsVersion)} ✓` : ""})</span>` : ""}</p>
+  ${note ? `<p class="warn" style="margin-top:6px">${esc(note)}</p>` : ""}${err}
+  <div class="row" style="margin-top:8px">${!i.tooOld && !i.streaming ? `<button class="btn primary" id="ytinst">${ic("download")} ${t("Nainstalovat doplněk", "Install the plugin")}</button>` : ""}${page}</div>`;
 }
 function tabYtAudio() {
   const y = ytS;
@@ -735,9 +782,7 @@ function tabYtAudio() {
       : `<div class="stack">${y.inputs.map((i, n) => `<label class="check"><input type="checkbox" data-ytx="${n}" ${ex.has(i.name) ? "checked" : ""} /><span><b>${esc(i.name)}</b></span></label>`).join("") || `<p class="muted">${t("V OBS nejsou žádné zdroje zvuku.", "There are no audio sources in OBS.")}</p>`}</div>
       <div class="row" style="margin-top:12px"><button class="btn primary" id="ytapply">${ic("check")} ${t("Nastavit zvukové stopy v OBS", "Set up audio tracks in OBS")}</button></div>
       ${ytMsg ? `<p class="muted small" style="margin-top:8px">${esc(ytMsg)}</p>` : ""}`;
-  const plug = y && y.plugin
-    ? `<p class="ok">${ic("check")} ${t("Doplněk Multiple RTMP outputs je nainstalovaný.", "The Multiple RTMP outputs plugin is installed.")}</p>`
-    : `<p class="soft">${t("Doplněk Multiple RTMP outputs v OBS nenalezen.", "The Multiple RTMP outputs plugin was not found in OBS.")}</p><div class="row" style="margin-top:8px"><button class="btn" id="ytplug">${ic("download")} ${t("Doplnit doplněk", "Get the plugin")}</button></div>`;
+  const plug = ytPluginCard(y);
   return `<div class="head"><h1>${t("Zvuk pro YouTube", "Sound for YouTube")}</h1><p class="muted">${t("YouTube blokuje cizí hudbu. Vyber, co se nemá dostat na YouTube – Kick a Twitch dál uslyší všechno.", "YouTube blocks other people's music. Pick what must not reach YouTube – Kick and Twitch still hear everything.")}</p></div>
   <div class="card"><h2>${chip("music")}${t("Co nemá jít na YouTube", "What must not go to YouTube")}</h2>
     <p class="soft">${t("Typicky hudba (Spotify), písničky od diváků, Media share a hlasové oznámení.", "Typically music (Spotify), viewer song requests, Media share and spoken alerts.")}</p>${list}</div>
@@ -1200,6 +1245,14 @@ function bind() {
   on("#checkupdate", "click", () => tb.call("checkUpdate"));
   on("#installupdate", "click", () => tb.call("installUpdate"));
   on("#ytplug", "click", () => tb.call("ytPluginPage"));
+  on("#ytinst", "click", () => (ytInfo && ytInfo.obsRunning ? ((ytConfirm = true), render()) : ytRun(false)));
+  on("#ytgo", "click", () => ytRun(true));
+  on("#ytcancel", "click", () => ((ytConfirm = false), render()));
+  on("#ytuninst", "click", async () => {
+    const r = await tb.call("ytUninstall");
+    ytInst = r.ok ? null : { phase: "error", error: r.error || "installer" };
+    await loadYt();
+  });
   on("#ytapply", "click", async () => {
     const ex = [...document.querySelectorAll("[data-ytx]")].filter((c) => c.checked).map((c) => ytS.inputs[+c.dataset.ytx].name);
     const r = await tb.call("ytApply", ex);
@@ -1347,6 +1400,10 @@ tb.call("pendingAsks").then((list) => (list || []).forEach(showAsk));
 // ---------------------------------------------------------------- start
 
 tb.on("toast", toast);
+tb.on("ytinstall", (st) => {
+  ytInst = st;
+  if (tab === "ytaudio") render();
+});
 tb.on("level", (n) => {
   const el = document.getElementById("miclevel");
   if (el) el.style.width = `${Math.round(Math.min(1, Math.sqrt(n)) * 100)}%`;

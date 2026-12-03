@@ -698,6 +698,20 @@ handle("ytApply", async (exclude) => {
     return { ok: false, count: 0 };
   }
 });
+let ytInstalling = false;
+handle("ytInstallInfo", () => ytaudio.installInfo().catch(() => ({ supported: false })));
+handle("ytInstall", async (closeObsFirst) => {
+  if (ytInstalling) return { ok: false, error: "busy" };
+  ytInstalling = true;
+  try {
+    const r = await ytaudio.install((st) => send("ytinstall", st), { closeObsFirst: !!closeObsFirst });
+    send("ytinstall", r.ok ? { phase: "done" } : { phase: "error", error: r.error });
+    return r;
+  } finally {
+    ytInstalling = false;
+  }
+});
+handle("ytUninstall", () => ytaudio.uninstall());
 handle("ytPluginPage", () => shell.openExternal(ytaudio.PLUGIN_PAGE));
 handle("obsReconnect", () => obs.reconnect());
 // tlačítko „Nastavit automaticky“: najde (a případně zapne) WebSocket v OBS a vyplní heslo
