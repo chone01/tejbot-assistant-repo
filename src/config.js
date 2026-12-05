@@ -35,7 +35,7 @@ const DEFAULTS = (lang = sysLang()) => ({
   ytaudio: { exclude: [] },
   // okno „Začít vysílat“: spustit i nahrávání, naposledy použité kategorie,
   // guard = otevřít okno, když se stream pustí tlačítkem přímo v OBS
-  golive: { record: false, recent: [], guard: true },
+  golive: { record: false, recent: [], recentTitles: [], guard: true },
   // multistream: platformy s klíči ke streamu (klíče se ukládají zašifrované), poslední test uploadu,
   // prevService = původní nastavení streamu v OBS (vrátí se po vypnutí multistreamu)
   multi: { enabled: false, targets: { kick: { on: false, key: "", server: "" }, twitch: { on: false, key: "", server: "" }, youtube: { on: false, key: "", server: "" } }, upload: null, prevService: null },

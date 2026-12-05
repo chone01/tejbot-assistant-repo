@@ -599,12 +599,21 @@ handle("streamInfo", async () => {
     return { ok: false };
   }
 });
-handle("streamSearch", async (q) => {
+handle("streamSearch", async (q, platform) => {
   try {
-    const r = await api.stream({ action: "search", q: String(q || "").slice(0, 60) });
+    const r = await api.stream({ action: "search", q: String(q || "").slice(0, 60), ...(platform === "kick" || platform === "twitch" ? { platform } : {}) });
     return (r.ok && r.data && r.data.list) || [];
   } catch {
     return [];
+  }
+});
+// pevný konec názvu (stejný jako v panelu v OBS, ukládá se na webu)
+handle("streamSuffix", async (text, on) => {
+  try {
+    const r = await api.stream({ action: "suffix", suffix: String(text || "").slice(0, 80), on: on !== false });
+    return !!(r.ok && r.data && r.data.ok);
+  } catch {
+    return false;
   }
 });
 handle("streamMatch", async (name) => {
@@ -615,22 +624,45 @@ handle("streamMatch", async (name) => {
     return [];
   }
 });
+// výsledek uložení po platformách jako věta (stejně jako v panelu v OBS)
+function resultsNote(list) {
+  if (!Array.isArray(list) || !list.length) return "";
+  const N = (p) => (p === "twitch" ? "Twitch" : p === "kick" ? "Kick" : p === "youtube" ? "YouTube" : p);
+  const good = list.filter((x) => x.ok && x.category).map((x) => N(x.platform));
+  const part = list.filter((x) => x.ok && !x.category).map((x) => N(x.platform));
+  const bad = list.filter((x) => !x.ok).map((x) => N(x.platform));
+  return [
+    good.length ? L(` Uloženo: ${good.join(", ")}.`, ` Saved: ${good.join(", ")}.`) : "",
+    part.length ? L(` ${part.join(", ")}: změnil se jen název, kategorii tam bot nenašel.`, ` ${part.join(", ")}: only the title changed, the category wasn't found.`) : "",
+    bad.length ? L(` ${bad.join(", ")} se nepodařilo změnit (chybí oprávnění?).`, ` Couldn't change ${bad.join(", ")} (missing permission?).`) : "",
+  ].join("");
+}
 handle("goLive", async (o) => {
   const opt = o && typeof o === "object" ? o : {};
-  if (!obs.state().connected) return { ok: false, message: L("OBS není připojené. Je spuštěné a má zapnutý WebSocket server?", "OBS isn't connected. Is it running with the WebSocket server enabled?") };
+  if (!obs.state().connected && !(o && o.noStart)) return { ok: false, message: L("OBS není připojené. Je spuštěné a má zapnutý WebSocket server?", "OBS isn't connected. Is it running with the WebSocket server enabled?") };
   const cfg = config.get();
   const title = String(opt.title || "").trim().slice(0, 140);
   const cat = opt.category && opt.category.id ? { id: String(opt.category.id).slice(0, 40), name: String(opt.category.name || "").slice(0, 80), thumbnail: typeof opt.category.thumbnail === "string" ? opt.category.thumbnail.slice(0, 400) : null } : null;
   let warn = "";
-  if (opt.changed && (title || cat)) {
+  let note = "";
+  if (opt.changed && (title || cat || (opt.per && Object.keys(opt.per).length))) {
     try {
-      // kategorie na dalších platformách (Kick/Twitch), které si streamer vybral v okně
+      // vlastní název a kategorie pro platformy (Kick/Twitch), které si streamer vybral v okně
       const per = {};
       for (const [p, v] of Object.entries(opt.per && typeof opt.per === "object" ? opt.per : {})) {
-        if ((p === "kick" || p === "twitch") && v && v.id) per[p] = { category_id: String(v.id).slice(0, 40), category_name: String(v.name || "").slice(0, 80) };
+        if ((p !== "kick" && p !== "twitch") || !v) continue;
+        const x = {};
+        if (typeof v.title === "string" && v.title.trim()) x.title = v.title.trim().slice(0, 140);
+        if (v.category && v.category.id) {
+          x.category_id = String(v.category.id).slice(0, 40);
+          x.category_name = String(v.category.name || "").slice(0, 80);
+        }
+        if (Object.keys(x).length) per[p] = x;
       }
-      const r = await api.stream({ action: "set", title, category_id: cat ? cat.id : "", category_name: cat ? cat.name : "", per, remember: opt.remember !== false });
+      const only = Array.isArray(opt.only) ? opt.only.filter((p) => p === "kick" || p === "twitch") : [];
+      const r = await api.stream({ action: "set", title, category_id: cat ? cat.id : "", category_name: cat ? cat.name : "", per, ...(only.length ? { only } : {}), remember: opt.remember !== false });
       const d = (r && r.data) || {};
+      if (r.ok && d.ok) note = resultsNote(d.results);
       if (!r.ok || !d.ok) {
         const st = Number(d.status) || 0;
         warn =
@@ -645,8 +677,15 @@ handle("goLive", async (o) => {
     }
   }
   cfg.golive.record = !!opt.record;
+  // poslední názvy (společný i vlastní pro platformy), ať se dají vybrat jedním klikem
+  {
+    const names = [title, ...Object.values(opt.per && typeof opt.per === "object" ? opt.per : {}).map((v) => (v && typeof v.title === "string" ? v.title.trim() : ""))].filter(Boolean);
+    if (names.length) cfg.golive.recentTitles = [...new Set([...names.map((x) => x.slice(0, 140)), ...(cfg.golive.recentTitles || [])])].slice(0, 6);
+  }
   if (cat) cfg.golive.recent = [cat, ...(cfg.golive.recent || []).filter((c) => c && c.id !== cat.id)].slice(0, 6);
   config.save();
+  // jen uložit název a kategorii (bez startu streamu)
+  if (opt.noStart) return { ok: true, warn: !!warn, message: warn || (L("Název a kategorie jsou uložené.", "The title and category are saved.") + note) };
   let already = false;
   try {
     const st = await obs.call("GetStreamStatus");
@@ -664,7 +703,7 @@ handle("goLive", async (o) => {
     return { ok: false, message: `${L("OBS stream nespustilo", "OBS didn't start the stream")}: ${String((e && e.message) || e).slice(0, 200)}` };
   }
   if (opt.record) await obs.call("StartRecord").catch(() => {});
-  return { ok: true, warn: !!warn, message: warn || (already ? L("Název a kategorie jsou uložené.", "The title and category are saved.") : L("Vysíláš! Ať se stream daří.", "You're live! Have a great stream.")) };
+  return { ok: true, warn: !!warn, message: warn || (already ? L("Název a kategorie jsou uložené.", "The title and category are saved.") + note : L("Vysíláš! Ať se stream daří.", "You're live! Have a great stream.") + note) };
 });
 // multistream
 multi.events.on("status", () => pushState());

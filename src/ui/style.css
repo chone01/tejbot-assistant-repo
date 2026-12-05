@@ -362,3 +362,7 @@ body { background: var(--bg); }
 .matchbox .bad { color: var(--red, #fb7185); }
 .ok:not(.dot):not(.tag) { color: var(--brand); }
 .warn:not(.dot) { color: var(--gold); }
+
+/* okno Začít vysílat: záložky platforem, varování */
+.btn.sm.on { background: rgba(163, 230, 53, 0.14); border-color: rgba(163, 230, 53, 0.5); color: var(--brand); }
+.gold:not(.dot):not(.tag) { color: var(--gold); }

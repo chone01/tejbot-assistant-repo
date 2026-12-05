@@ -1287,6 +1287,19 @@ async function openGoLive(opts) {
   let per = {}; // platforma -> vybraná kategorie
   let remember = true;
   const PN = { kick: "Kick", twitch: "Twitch" };
+  // jako panel v OBS: záložky Společné / platforma, vlastní názvy, pevný konec, kam uložit
+  let tab = "common";
+  const titles = { common: "", kick: "", twitch: "" };
+  let info = null; // poslední stav z platforem (název, kategorie, pevný konec, boti)
+  let plats = [];
+  let skip = [];
+  let suffix = "";
+  let suffixOn = true;
+  let suffixOpen = false;
+  let busy = false;
+  let syncTimer = null;
+  let onFocus = () => {};
+  const effSfx = () => (suffixOn && suffix.trim() ? suffix.trim().length + 1 : 0);
   const drawMatch = () => {
     const box = $("#gl-match");
     if (!matches.length || !cat) return (box.hidden = true);
@@ -1315,34 +1328,107 @@ async function openGoLive(opts) {
     <h2>${chip("radio", "red")}${live ? t("Stream už běží", "You're already live") : t("Začít vysílat", "Go live")}</h2>
     ${live ? `<p class="soft small">${t("Zkontroluj název a kategorii. Po uložení se na Kicku změní hned.", "Check the title and category. They change on Kick as soon as you save.")}</p>` : ""}
     <p id="gl-load" class="muted small">${t("Načítám název a kategorii streamu…", "Loading the stream title and category…")}</p>
+    <div id="gl-tabs" class="pchips" style="margin:6px 0 8px" hidden></div>
     <label class="f" for="gl-title">${t("Název streamu", "Stream title")} <span class="muted small" id="gl-cnt"></span></label>
     <input type="text" id="gl-title" maxlength="140" />
+    <div id="gl-rtitles" class="recent" hidden></div>
+    <div id="gl-sfx"></div>
+    <div id="gl-now" class="muted small" style="margin-top:6px"></div>
     <label class="f" for="gl-q" style="margin-top:12px">${t("Kategorie", "Category")}</label>
     <div id="gl-cat" class="catsel"></div>
     <input type="text" id="gl-q" placeholder="${t("Hledat kategorii (třeba Just Chatting, Minecraft…)", "Search a category (e.g. Just Chatting, Minecraft…)")}" />
     <div id="gl-res" class="catlist"></div>
     <div id="gl-match" class="matchbox" hidden></div>
     ${rec.recent && rec.recent.length ? `<div class="recent"><span class="muted small">${t("Naposledy:", "Recent:")}</span>${rec.recent.map((c, i) => `<button class="btn sm" data-recent="${i}">${esc(c.name)}</button>`).join("")}</div>` : ""}
+    <div id="gl-only"></div>
     ${S.multi && S.multi.enabled && multiCount() ? `<label class="f" style="margin-top:12px">${t("Vysílat na", "Stream to")}</label><div class="pchips">${platChips()}</div><p class="muted small" style="margin-top:4px">${t("Multistream je zapnutý – stream půjde na všechny tyhle platformy. Změníš to ve Vysílání a multistreamu.", "Multistream is on – the stream goes to all these platforms. Change it under Streaming & multistream.")}</p>` : ""}
     <label class="check" style="margin-top:8px${live ? ";display:none" : ""}"><input type="checkbox" id="gl-rec" ${rec.record && !live ? "checked" : ""} /><span>${t("Spustit i nahrávání (záznam pro Trim editor)", "Start recording too (a recording for the Trim editor)")}</span></label>
     ${S.obs.connected || live ? "" : `<div class="note">${ic("alert")}<span>${t("OBS není připojené, stream teď nejde spustit.", "OBS isn't connected, the stream can't start now.")}</span></div>`}
-    <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn ghost" data-a="0">${t("Zrušit", "Cancel")}</button><button class="btn live" id="gl-go" ${S.obs.connected ? "" : "disabled"}>${live ? `${ic("check")} ${t("Uložit název a kategorii", "Save title and category")}` : `${ic("radio")} ${t("Začít vysílat", "Go live")}`}</button></div>
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn ghost" data-a="0">${t("Zrušit", "Cancel")}</button>${live ? "" : `<button class="btn" id="gl-save">${t("Jen uložit (bez startu)", "Just save (no start)")}</button>`}<button class="btn live" id="gl-go" ${S.obs.connected ? "" : "disabled"}>${live ? `${ic("check")} ${t("Uložit název a kategorii", "Save title and category")}` : `${ic("radio")} ${t("Začít vysílat", "Go live")}`}</button></div>
   </div>`;
   const $ = (sel) => m.querySelector(sel);
   const close = () => {
     m.remove();
     goliveOpen = false;
+    clearInterval(syncTimer);
+    window.removeEventListener("focus", onFocus);
     document.removeEventListener("keydown", key);
   };
   const key = (e) => e.key === "Escape" && close();
+  const curCat = () => (tab === "common" ? cat : per[tab] || null);
+  const showCat = () => {
+    const c = curCat();
+    $("#gl-cat").innerHTML = c ? `<span class="catitem on">${catHtml(c)}</span>${tab !== "common" ? `<button class="btn sm" data-clearcat="1">${t("Odebrat", "Remove")}</button>` : ""}` : `<span class="muted small">${tab === "common" ? t("Bez kategorie", "No category") : t("Prázdné = společná kategorie", "Empty = the shared category")}</span>`;
+  };
   const setCat = (c) => {
+    if (tab !== "common") {
+      per[tab] = c;
+      showCat();
+      $("#gl-res").innerHTML = "";
+      $("#gl-q").value = "";
+      return;
+    }
     cat = c;
-    $("#gl-cat").innerHTML = c ? `<span class="catitem on">${catHtml(c)}</span>` : `<span class="muted small">${t("Bez kategorie", "No category")}</span>`;
+    showCat();
     $("#gl-res").innerHTML = "";
     $("#gl-q").value = "";
     void findMatches(c);
   };
-  const count = () => ($("#gl-cnt").textContent = `${$("#gl-title").value.length}/140`);
+  const count = () => ($("#gl-cnt").textContent = `${$("#gl-title").value.length + effSfx()}/140`);
+  const nowLine = () => {
+    const pi = tab === "common" ? null : info && (info.platforms || []).find((x) => x.platform === tab);
+    const ti = tab === "common" ? info && info.title : pi && pi.title;
+    const ci = tab === "common" ? info && info.category : pi && pi.category;
+    $("#gl-now").textContent = ti || ci ? `${t("Teď tam je", "Right now")}: ${ti || "–"}${ci && ci.name ? ` · ${ci.name}` : ""}` : "";
+  };
+  const drawTabs = () => {
+    const box = $("#gl-tabs");
+    box.hidden = plats.length < 2;
+    if (plats.length < 2) return;
+    box.innerHTML = `<button class="btn sm ${tab === "common" ? "on" : ""}" data-gltab="common">${t("Společné", "Shared")}</button>${plats.map((p) => `<button class="btn sm ${tab === p ? "on" : ""}" data-gltab="${p}">${PN[p]}</button>`).join("")}`;
+  };
+  const drawTitles = () => {
+    const box = $("#gl-rtitles");
+    const list = (rec.recentTitles || []).filter((x) => x && x !== titles[tab]).slice(0, 4);
+    box.hidden = !list.length;
+    box.innerHTML = list.map((x, i) => `<button class="btn sm" data-rt="${i}" title="${esc(x)}">${esc(x.length > 40 ? x.slice(0, 40) + "…" : x)}</button>`).join("");
+  };
+  const drawSuffix = () => {
+    const box = $("#gl-sfx");
+    if (!suffixOpen && !suffix.trim()) return (box.innerHTML = `<button class="btn sm" id="gl-sfxopen" style="margin-top:8px">＋ ${t("Pevný konec názvu", "Fixed title ending")}</button>`);
+    box.innerHTML = `<div class="matchbox"><label class="check" style="margin:0"><input type="checkbox" id="gl-sfxon" ${suffixOn ? "checked" : ""} /><span><b>${t("Pevný konec názvu", "Fixed title ending")}</b></span></label>
+      <input type="text" id="gl-sfxtxt" maxlength="80" value="${esc(suffix)}" placeholder="${t("Např. | Chill s chatem | !klip", "E.g. | Chill with chat | !clip")}" style="margin-top:6px" />
+      <div class="muted small" style="margin-top:4px">${t("Na platformě", "On the platform")}: ${esc(($("#gl-title").value.trim() || "…") + (suffixOn && suffix.trim() ? " " + suffix.trim() : ""))}</div></div>`;
+  };
+  const saveSuffix = async () => {
+    const ok = await tb.call("streamSuffix", suffix.trim(), suffixOn);
+    if (!ok) toast({ ok: false, message: t("Pevný konec se nepodařilo uložit.", "Couldn't save the fixed ending.") });
+    drawSuffix();
+    count();
+  };
+  const drawOnly = () => {
+    const box = $("#gl-only");
+    const ready = (info && info.ready) || [];
+    if (plats.length < 2) return (box.innerHTML = "");
+    box.innerHTML = `<label class="f" style="margin-top:12px">${t("Kam uložit název a kategorii", "Where to save the title and category")}</label>${plats
+      .map((p) => {
+        const r = ready.find((x) => x.platform === p);
+        return `<label class="check" style="margin-top:4px"><input type="checkbox" data-only="${p}" ${skip.includes(p) ? "" : "checked"} /><span>${PN[p]} <span class="${r && r.bot === false ? "gold" : "ok"} small">${r && r.bot === false ? t("bot vypnutý", "bot off") : t("bot připraven", "bot ready")}</span></span></label>`;
+      })
+      .join("")}`;
+  };
+  const drawAll = () => {
+    drawTabs();
+    $("#gl-title").value = titles[tab];
+    $("#gl-title").placeholder = tab === "common" ? "" : t("Prázdné = společný název", "Empty = the shared title");
+    $("#gl-title").maxLength = Math.max(20, 140 - effSfx());
+    count();
+    drawTitles();
+    drawSuffix();
+    nowLine();
+    showCat();
+    drawOnly();
+  };
   m.addEventListener("click", (e) => {
     if (e.target === m || e.target.closest('[data-a="0"]')) return close();
     const r = e.target.closest("[data-res]");
@@ -1359,45 +1445,130 @@ async function openGoLive(opts) {
     }
     const rc = e.target.closest("[data-recent]");
     if (rc) setCat(rec.recent[Number(rc.dataset.recent)]);
+    const tb_ = e.target.closest("[data-gltab]");
+    if (tb_) {
+      titles[tab] = $("#gl-title").value;
+      tab = tb_.dataset.gltab;
+      $("#gl-res").innerHTML = "";
+      $("#gl-q").value = "";
+      drawAll();
+    }
+    const rt = e.target.closest("[data-rt]");
+    if (rt) {
+      const list = (rec.recentTitles || []).filter((x) => x && x !== titles[tab]).slice(0, 4);
+      titles[tab] = list[Number(rt.dataset.rt)] || titles[tab];
+      $("#gl-title").value = titles[tab];
+      count();
+      drawTitles();
+    }
+    if (e.target.closest("[data-clearcat]")) {
+      delete per[tab];
+      showCat();
+    }
+    if (e.target.closest("#gl-sfxopen")) {
+      suffixOpen = true;
+      drawSuffix();
+      const x = $("#gl-sfxtxt");
+      if (x) x.focus();
+    }
+  });
+  m.addEventListener("change", (e) => {
+    const o = e.target.closest && e.target.closest("[data-only]");
+    if (o) skip = o.checked ? skip.filter((x) => x !== o.dataset.only) : [...skip, o.dataset.only];
+    if (e.target.id === "gl-sfxon") {
+      suffixOn = e.target.checked;
+      void saveSuffix();
+    }
+    if (e.target.id === "gl-sfxtxt") {
+      suffix = e.target.value;
+      void saveSuffix();
+    }
+  });
+  m.addEventListener("input", (e) => {
+    if (e.target.id === "gl-sfxtxt") {
+      suffix = e.target.value;
+      $("#gl-title").maxLength = Math.max(20, 140 - effSfx());
+      count();
+    }
   });
   document.addEventListener("keydown", key);
   document.body.appendChild(m);
-  setCat(null);
-  $("#gl-title").addEventListener("input", count);
+  showCat();
+  $("#gl-title").addEventListener("input", () => {
+    titles[tab] = $("#gl-title").value;
+    count();
+    drawTitles();
+  });
   $("#gl-q").addEventListener("input", () => {
     clearTimeout(timer);
     const q = $("#gl-q").value.trim();
     if (q.length < 2) return ($("#gl-res").innerHTML = "");
     timer = setTimeout(async () => {
-      const list = await tb.call("streamSearch", q);
+      const list = await tb.call("streamSearch", q, tab === "common" ? "" : tab);
       if ($("#gl-q").value.trim() !== q) return;
       $("#gl-res").innerHTML = list.length ? list.map((c) => `<button class="catitem" data-res="${esc(JSON.stringify(c))}">${catHtml(c)}</button>`).join("") : `<p class="muted small">${t("Nic jsem nenašel.", "Nothing found.")}</p>`;
     }, 350);
   });
-  $("#gl-go").addEventListener("click", async () => {
-    const b = $("#gl-go");
+  // uložení (a start): společné + vlastní názvy a kategorie platforem + na které platformy
+  const submit = async (start) => {
+    if (busy) return;
+    busy = true;
+    const b = $(start ? "#gl-go" : "#gl-save");
+    const html = b.innerHTML;
     b.disabled = true;
-    b.innerHTML = `${ic("refresh")} ${live ? t("Ukládám…", "Saving…") : t("Spouštím…", "Starting…")}`;
-    const title = $("#gl-title").value.trim();
-    const changed = title !== orig.title || (cat ? String(cat.id) : "") !== orig.cat;
-    const r = await tb.call("goLive", { title, category: cat, record: $("#gl-rec").checked, changed, per, remember });
+    b.innerHTML = `${ic("refresh")} ${live || !start ? t("Ukládám…", "Saving…") : t("Spouštím…", "Starting…")}`;
+    titles[tab] = $("#gl-title").value;
+    const title = titles.common.trim();
+    const perOut = {};
+    for (const p of plats) {
+      const x = {};
+      if (titles[p] && titles[p].trim()) x.title = titles[p].trim();
+      if (per[p]) x.category = per[p];
+      if (Object.keys(x).length) perOut[p] = x;
+    }
+    const changed = title !== orig.title || (cat ? String(cat.id) : "") !== orig.cat || Object.keys(perOut).length > 0;
+    const only = skip.length ? plats.filter((p) => !skip.includes(p)) : [];
+    const r = await tb.call("goLive", { title, category: cat, record: !!($("#gl-rec") && $("#gl-rec").checked), changed, per: perOut, remember, only, noStart: !start });
+    busy = false;
     toast(r);
     if (r.ok) close();
     else {
       b.disabled = false;
-      b.innerHTML = live ? `${ic("check")} ${t("Uložit název a kategorii", "Save title and category")}` : `${ic("radio")} ${t("Začít vysílat", "Go live")}`;
+      b.innerHTML = html;
     }
-  });
+  };
+  $("#gl-go").addEventListener("click", () => void submit(true));
+  const sv = $("#gl-save");
+  if (sv) sv.addEventListener("click", () => void submit(false));
   $("#gl-title").focus();
-  const info = await tb.call("streamInfo");
-  if (!m.isConnected) return;
-  if (info && info.ok) {
+  // stav z platforem: při otevření, při návratu do okna a jednou za minutu (bez zápisu do databáze).
+  // Pole, která právě upravuješ, se nepřepíšou, takže změny z panelu v OBS nebo z chatu se objeví samy.
+  const load = async (first) => {
+    const r = await tb.call("streamInfo");
+    if (!m.isConnected) return;
+    if (!(r && r.ok)) {
+      if (first) $("#gl-load").textContent = t("Aktuální název se nepodařilo načíst (bot je offline?). Můžeš ho napsat znovu, nebo jen spustit stream.", "Couldn't load the current title (is the bot offline?). You can type it again or just start the stream.");
+      return;
+    }
+    info = r;
     $("#gl-load").hidden = true;
-    if (!$("#gl-title").value) $("#gl-title").value = info.title || "";
-    orig = { title: info.title || "", cat: info.category && info.category.id ? String(info.category.id) : "" };
-    if (!cat && info.category && info.category.name) setCat(info.category);
-  } else $("#gl-load").textContent = t("Aktuální název se nepodařilo načíst (bot je offline?). Můžeš ho napsat znovu, nebo jen spustit stream.", "Couldn't load the current title (is the bot offline?). You can type it again or just start the stream.");
-  count();
+    plats = [...new Set([...(r.platforms || []).map((x) => x.platform), ...(r.ready || []).map((x) => x.platform)])].filter((p) => p === "kick" || p === "twitch");
+    const catId = r.category && r.category.id ? String(r.category.id) : "";
+    if (first || titles.common === orig.title) titles.common = r.title || "";
+    if (first || (cat ? String(cat.id) : "") === orig.cat) {
+      cat = r.category && r.category.name ? r.category : null;
+    }
+    orig = { title: r.title || "", cat: catId };
+    if (first) {
+      suffix = r.suffix || "";
+      suffixOn = r.suffix_on !== false;
+    }
+    drawAll();
+  };
+  onFocus = () => !busy && m.isConnected && void load(false);
+  window.addEventListener("focus", onFocus);
+  syncTimer = setInterval(() => !document.hidden && !busy && void load(false), 60000);
+  await load(true);
 }
 tb.on("golive", (d) => openGoLive(d && typeof d === "object" ? d : null));
 
