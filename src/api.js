@@ -46,6 +46,8 @@ module.exports = {
   commandDone: (id, status, message) => call("POST", `/api/assistant/commands/${encodeURIComponent(id)}`, { status, message }),
   // aplikace hlásí webu scény v OBS
   obsState: (st) => call("POST", "/api/assistant/obs", st),
+  // Premium multistream přes server TejBota: krátkodobý token k serveru
+  relayToken: () => call("GET", "/api/assistant/relay-token"),
   // okno „Začít vysílat“: název a kategorie streamu
   stream: (body) => call("POST", "/api/assistant/stream", body),
 };

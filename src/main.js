@@ -707,6 +707,19 @@ handle("goLive", async (o) => {
 });
 // multistream
 multi.events.on("status", () => pushState());
+multi.setPremium(() => isPrem());
+// živá čísla serveru jdou zvlášť (jen malá zpráva, okno se nepřekresluje celé)
+multi.events.on("relay", (st) => send("relayStats", st));
+handle("relayStats", () => multi.relaySnapshot());
+handle("relayWatch", (on) => (multi.relayWatch(!!on), true));
+handle("relayUsePc", async () => {
+  await multi.usePcNow();
+  return { ok: true, state: fullState() };
+});
+handle("relayRetry", async () => {
+  await multi.retryServer();
+  return { ok: true, state: fullState() };
+});
 handle("multiSave", async (patch) => {
   try {
     await multi.save(patch && typeof patch === "object" ? patch : {});
@@ -719,13 +732,13 @@ handle("multiSave", async (patch) => {
 handle("uploadTest", async () => {
   try {
     const mbps = await multi.uploadTest();
-    const kbps = obs.state().connected ? await multi.obsBitrate() : 6000;
+    const kbps = obs.state().connected ? await multi.obsBitrate() : 8000;
     return { ok: true, mbps, kbps, state: fullState() };
   } catch (e) {
     return { ok: false, message: L("Test uploadu se nepovedl. Zkontroluj internet a zkus to znovu.", "The upload test failed. Check your internet and try again."), state: fullState() };
   }
 });
-handle("obsBitrate", async () => (obs.state().connected ? multi.obsBitrate() : 6000));
+handle("obsBitrate", async () => (obs.state().connected ? multi.obsBitrate() : 8000));
 handle("obsLists", async () => {
   try {
     return await obs.lists();
@@ -836,6 +849,7 @@ handle("uninstall", async () => {
   globalShortcut.unregisterAll();
   media.stop();
   // multistream: OBS nesmí zůstat nastavené na Assistenta, který tu po odinstalaci nebude
+  await Promise.race([multi.endServer(), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
   multi.stop();
   multiRestored = true;
   quitConfirmed = true;

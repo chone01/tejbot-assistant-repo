@@ -38,7 +38,7 @@ const DEFAULTS = (lang = sysLang()) => ({
   golive: { record: false, recent: [], recentTitles: [], guard: true },
   // multistream: platformy s klíči ke streamu (klíče se ukládají zašifrované), poslední test uploadu,
   // prevService = původní nastavení streamu v OBS (vrátí se po vypnutí multistreamu)
-  multi: { enabled: false, targets: { kick: { on: false, key: "", server: "" }, twitch: { on: false, key: "", server: "" }, youtube: { on: false, key: "", server: "" } }, upload: null, prevService: null },
+  multi: { enabled: false, via: "pc", targets: { kick: { on: false, key: "", server: "" }, twitch: { on: false, key: "", server: "" }, youtube: { on: false, key: "", server: "" } }, upload: null, prevService: null },
   commands: [
     // hlasové povely umí čeština a angličtina (ostatní jazyky mají anglické povely)
     { id: randomUUID(), name: tr(lang, "Udělej klip", "Make a clip"), phrase: lang === "cs" ? "udělej klip" : "make a clip", hotkey: "", action: "clip", param: "" },

@@ -386,6 +386,50 @@ function tabObsLinks() {
 }
 
 // ---------------------------------------------------------------- vysílání a multistream
+
+// ---- Premium: vysílání přes server TejBota (živá čísla se mění jen v textu, okno se nepřekresluje)
+let obsKbps = 0;
+let obsKbpsLoading = false;
+let RS = { reachable: null, live: 0, free: 0, total: 0, mine: { live: false, targets: {} } };
+const fmtK = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+const RS_LABEL = () => ({ live: t("běží", "live"), retry: t("zkouším znovu", "retrying"), failed: t("spadlo", "failed"), starting: t("připojuje se", "connecting") });
+function paintRelay(st) {
+  RS = { ...RS, ...st };
+  document.querySelectorAll("[data-rs]").forEach((el) => {
+    const v = RS[el.dataset.rs];
+    if (v !== undefined && el.textContent !== String(v)) el.textContent = v;
+  });
+  const mine = (RS.mine && RS.mine.targets) || {};
+  document.querySelectorAll("[data-rp]").forEach((el) => {
+    const x = mine[el.dataset.rp];
+    const txt = x ? `${RS_LABEL()[x.state] || ""}${x.state === "retry" ? ` (${x.tries}/5)` : ""}` : "";
+    if (el.textContent !== txt) el.textContent = txt;
+  });
+}
+function modesBlock(m, n, kbps) {
+  const platforms = Math.max(1, n);
+  const pcNeed = Math.round(((kbps * platforms) / 1000) * 1.25 * 10) / 10;
+  const srvNeed = Math.round((kbps / 1000) * 1.25 * 10) / 10;
+  const server = m.via === "server";
+  const pcBox = `<div class="mopt ${server ? "" : "on"}" ${PREM() && server ? 'data-via="pc" style="cursor:pointer"' : ""}>${server ? "" : `<span class="mst act">${t("POUŽÍVÁŠ", "IN USE")}</span>`}<b>${t("Z tvého PC", "From your PC")}</b><p class="muted small">${t("Zdarma. Assistent pošle stejné video na každou zapnutou platformu – potřebuješ upload na všechny najednou.", "Free. The Assistent sends the same video to each platform you turn on – you need upload for all of them at once.")}</p></div>`;
+  if (!PREM()) {
+    return `<div class="modes">${pcBox}<div class="mopt prem lockc"><span class="mst soon">${ic("crown")} Premium</span><b>${t("Přes TejBot server", "Through the TejBot server")}</b><p class="muted small">${t("Pošleš jeden přenos a server ho rozešle všude. Stačí upload na jednu platformu: asi", "You send one stream and the server sends it everywhere. Upload for one platform is enough:")} <b style="display:inline;padding:0">${srvNeed} Mb/s</b> ${t("místo", "instead of")} ${pcNeed} Mb/s.</p></div></div>`;
+  }
+  const live = `<div class="small" style="margin-top:8px">${t("Vytížení serveru", "Server load")}: <b style="display:inline;padding:0" data-rs="live">${RS.live}</b> ${t("streamuje", "streaming")} · <b style="display:inline;padding:0" data-rs="free">${RS.free}</b> ${t("volných míst", "free slots")}</div>`;
+  const srvBox = `<div class="mopt prem ${server ? "on" : ""}" ${server ? "" : 'data-via="server" style="cursor:pointer"'}>${server ? `<span class="mst act">${t("POUŽÍVÁŠ", "IN USE")}</span>` : `<span class="mst soon">${ic("crown")} Premium</span>`}<b>${t("Přes TejBot server", "Through the TejBot server")}</b><p class="muted small">${t("Pošleš jeden přenos a server ho rozešle všude. S jednou zapnutou platformou jde stream rovnou na ni.", "You send one stream and the server sends it everywhere. With only one platform turned on the stream goes straight to it.")}</p>${server ? `<div class="small" style="margin-top:8px">${t("Tvůj bitrate", "Your bitrate")}: <b style="display:inline;padding:0">${fmtK(kbps)} kb/s</b> × ${platforms} ${t("platformy", "platforms")} → ${t("potřebný upload", "upload needed")} <b style="display:inline;padding:0">${srvNeed} Mb/s</b> <span class="muted">(${t("z PC", "from PC")}: ${pcNeed} Mb/s)</span></div>` : ""}${live}</div>`;
+  return `<div class="modes">${pcBox}${srvBox}</div>`;
+}
+function serverNote(m) {
+  if (m.via !== "server" || !m.srv || m.srv === "ready") return "";
+  const btns = `<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn sm primary" data-relay="pc">${t("Vysílat teď z PC", "Stream from PC now")}</button><button class="btn sm" data-relay="retry">${t("Zkusit znovu", "Try again")}</button>${m.srv === "full" ? `<button class="btn sm ghost" data-relay="ticket">${t("Požádat o navýšení kapacity", "Ask for more capacity")}</button>` : ""}</div>`;
+  const text =
+    m.srv === "full"
+      ? `<b>${t("Server je teď plný", "The server is full right now")}</b><p class="muted small">${t("Teď se na něj další stream nevejde. Počkej, až se uvolní místo (zkouším to samo), vytvoř ticket na Discordu s žádostí o navýšení kapacity, nebo vysílej z PC.", "No more streams fit right now. Wait until a slot frees up (I keep trying), open a ticket on Discord asking for more capacity, or stream from your PC.")}</p>`
+      : m.srv === "bitrate"
+        ? `<b>${t("Bitrate je vyšší, než server povoluje", "Your bitrate is higher than the server allows")}</b><p class="muted small">${t(`Nejvíc povoleno je ${fmtK(m.srvMax || 10000)} kb/s. Sniž ho v OBS (Nastavení › Výstup).`, `The maximum is ${fmtK(m.srvMax || 10000)} kb/s. Lower it in OBS (Settings › Output).`)}</p>`
+        : `<b>${t("Server se neozývá", "The server isn't responding")}</b><p class="muted small">${t("Zkusím to znovu. Mezitím můžeš vysílat z PC.", "I'll try again. In the meantime you can stream from your PC.")}</p>`;
+  return `<div class="card warnc">${text}${btns}</div>`;
+}
 const PLAT_COLOR = { kick: "#53fc18", twitch: "#9146ff", youtube: "#ff3b3b" };
 const multiCount = () => Object.values(S.multi.targets).filter((x) => x.on && x.hasKey).length;
 const platChips = () =>
@@ -398,29 +442,36 @@ let keyOpen = "";
 function tabStream() {
   const m = S.multi;
   const n = multiCount();
-  const kbps = upTest.kbps || 6000;
-  const need = Math.round(((kbps * Math.max(1, n)) / 1000) * 1.25 * 10) / 10; // 25 % rezerva
+  const kbps = obsKbps || upTest.kbps || 8000;
+  if (!obsKbps && !obsKbpsLoading && S.obs.connected) {
+    obsKbpsLoading = true;
+    tb.call("obsBitrate").then((v) => {
+      obsKbps = v || 0;
+      render();
+    });
+  }
+  const viaSrv = m.via === "server" && n > 1 && (!m.srv || m.srv === "ready");
+  const mult = viaSrv ? 1 : Math.max(1, n);
+  const need = Math.round(((kbps * mult) / 1000) * 1.25 * 10) / 10; // 25 % rezerva
   const have = upTest.mbps || (m.upload && m.upload.mbps) || 0;
   const one = m.mode === "direct";
   const st = (m.pending ? t("změna se projeví po skončení streamu", "the change applies after the stream ends") : { off: t("vypnuto", "off"), ready: one ? t("připraveno – OBS vysílá rovnou na platformu", "ready – OBS streams straight to the platform") : t("připraveno – čeká na stream z OBS", "ready – waiting for the stream from OBS"), live: one ? t("vysílá", "live") : t("vysílá na všechny platformy", "streaming to all platforms"), error: t("chyba", "error") }[m.state]) || "";
   const kickOn = m.targets.kick.on && n > 1;
   return `<div class="head"><h1>${t("Vysílání a multistream", "Streaming & multistream")}</h1><p class="muted">${t("Kam a jak vysíláš. Zapni platformy, vlož klíče ke streamu a zbytek nastaví Assistent v OBS sám.", "Where and how you stream. Turn on platforms, paste the stream keys and the Assistent sets up OBS for you.")}</p></div>
-  <div class="modes">
-    <div class="mopt on"><span class="mst act">${t("POUŽÍVÁŠ", "IN USE")}</span><b>${t("Z tvého PC", "From your PC")}</b><p class="muted small">${t("Zdarma. Assistent pošle stejné video na každou zapnutou platformu – potřebuješ upload na všechny najednou.", "Free. The Assistent sends the same video to each platform you turn on – you need upload for all of them at once.")}</p></div>
-    <div class="mopt prem"><span class="mst soon">${ic("crown")} Premium · ${t("připravujeme", "coming soon")}</span><b>${t("Přes TejBot server", "Through the TejBot server")}</b><p class="muted small">${t("Pošleš jeden přenos a server ho rozešle všude, stačí upload na jednu platformu. S Premium se přepne samo, nic nezadáváš znovu.", "You send one stream and the server sends it everywhere, upload for one platform is enough. It switches on its own with Premium, nothing to set up again.")}</p></div>
-  </div>
+  ${modesBlock(m, n, kbps)}
+  ${serverNote(m)}
   <div class="card ${m.enabled ? "glow" : ""}">
     <div class="row sp"><h2 style="margin:0">${chip("radio")}Multistream <span class="tag ${m.state === "live" ? "ok" : ""}"><span class="dot ${m.state === "live" ? "live" : m.state === "ready" ? "ok" : m.state === "error" ? "bad" : ""}"></span>${st}</span></h2>
       <label class="switch"><input type="checkbox" id="multion" ${m.enabled ? "checked" : ""} ${m.ffmpeg ? "" : "disabled"} /><span></span></label></div>
     ${m.ffmpeg ? "" : `<div class="note">${ic("alert")}<span>${t("V téhle verzi aplikace chybí součást pro multistream. Aktualizuj aplikaci.", "This version of the app is missing the multistream component. Update the app.")}</span></div>`}
     ${m.state === "error" && m.detail ? `<div class="note">${ic("alert")}<span>${esc(m.detail)}</span></div>` : ""}
-    <p class="muted small" style="margin-top:6px">${m.enabled ? t("OBS teď posílá stream do Assistenta a ten ho rozesílá. Po vypnutí se OBS vrátí původní nastavení. Změny se projeví u dalšího streamu.", "OBS now sends the stream to the Assistent, which sends it on. Turning it off restores your original OBS settings. Changes apply to your next stream.") : t("Zapni a vyber platformy níže. Původní nastavení streamu v OBS si Assistent zapamatuje a po vypnutí ho vrátí.", "Turn it on and pick platforms below. The Assistent remembers your OBS stream settings and restores them when you turn it off.")}</p>
+    <p class="muted small" style="margin-top:6px">${m.enabled && viaSrv ? t("OBS teď posílá jeden stream na server TejBota a ten ho rozesílá. Po vypnutí se OBS vrátí původní nastavení. Změny se projeví u dalšího streamu.", "OBS now sends one stream to the TejBot server and it sends it on. After you turn it off OBS gets its old settings back. Changes apply to the next stream.") : m.enabled ? t("OBS teď posílá stream do Assistenta a ten ho rozesílá. Po vypnutí se OBS vrátí původní nastavení. Změny se projeví u dalšího streamu.", "OBS now sends the stream to the Assistent, which sends it on. Turning it off restores your original OBS settings. Changes apply to your next stream.") : t("Zapni a vyber platformy níže. Původní nastavení streamu v OBS si Assistent zapamatuje a po vypnutí ho vrátí.", "Turn it on and pick platforms below. The Assistent remembers your OBS stream settings and restores them when you turn it off.")}</p>
     <h3 style="margin-top:16px">${t("Kam vysílat", "Where to stream")}</h3>
     ${Object.entries(m.targets)
       .map(
         ([k, x]) => `<div class="plat">
       <span class="plg" style="background:${PLAT_COLOR[k]}">${esc(x.name.slice(0, 1))}</span>
-      <span class="pnm"><b>${esc(x.name)}</b>${(m.failed || []).includes(k) ? `<span class="bad">${t("Nepodařilo se připojit – zkontroluj klíč ke streamu. Ostatní platformy jedou dál.", "Couldn't connect – check the stream key. The other platforms keep going.")}</span>` : x.hasKey ? `<span class="okt">${ic("check")} ${t("klíč ke streamu uložený", "stream key saved")}</span>` : `<span class="muted small">${t("vlož klíč ke streamu", "paste the stream key")}</span>`}</span>
+      <span class="pnm"><b>${esc(x.name)}</b>${m.via === "server" && x.on ? `<span class="muted small" data-rp="${k}" style="display:block"></span>` : ""}${(m.failed || []).includes(k) ? `<span class="bad">${t("Nepodařilo se připojit – zkontroluj klíč ke streamu. Ostatní platformy jedou dál.", "Couldn't connect – check the stream key. The other platforms keep going.")}</span>` : x.hasKey ? `<span class="okt">${ic("check")} ${t("klíč ke streamu uložený", "stream key saved")}</span>` : `<span class="muted small">${t("vlož klíč ke streamu", "paste the stream key")}</span>`}</span>
       <button class="btn sm ghost" data-keyopen="${k}">${x.hasKey ? t("Změnit klíč", "Change key") : t("Vložit klíč", "Add key")}</button>
       <label class="switch"><input type="checkbox" data-plat="${k}" ${x.on ? "checked" : ""} ${x.hasKey ? "" : "disabled"} /><span></span></label>
     </div>
@@ -440,7 +491,7 @@ function tabStream() {
   <div class="card">
     <div class="row sp"><h2 style="margin:0">${chip("gauge")}${t("Test uploadu", "Upload test")}</h2><button class="btn sm" id="uptest" ${upTest.running ? "disabled" : ""}>${upTest.running ? t("Měřím…", "Measuring…") : t("Změřit", "Measure")}</button></div>
     <div class="meter" style="margin-top:12px"><div style="width:${have ? Math.min(100, (have / Math.max(need * 1.6, 1)) * 100) : 0}%"></div></div>
-    <div class="row sp small"><span class="muted">${t("Potřebuješ", "You need")}: ${(kbps / 1000).toFixed(1)} Mb/s × ${Math.max(1, n)} = <b>${need} Mb/s</b> ${t("(s rezervou)", "(with headroom)")}</span><span>${have ? (have >= need ? `<span class="okt">${ic("check")} ${t("Tvůj upload", "Your upload")} ${have} Mb/s ${t("stačí", "is enough")}</span>` : `<span class="bad">${t("Tvůj upload", "Your upload")} ${have} Mb/s ${t("nestačí – vypni některou platformu nebo sniž datový tok v OBS", "isn't enough – turn off a platform or lower the bitrate in OBS")}</span>`) : `<span class="muted">${t("ještě neměřeno", "not measured yet")}</span>`}</span></div>
+    <div class="row sp small"><span class="muted">${t("Potřebuješ", "You need")}: ${(kbps / 1000).toFixed(1)} Mb/s × ${mult} = <b>${need} Mb/s</b> ${t("(s rezervou)", "(with headroom)")}</span><span>${have ? (have >= need ? `<span class="okt">${ic("check")} ${t("Tvůj upload", "Your upload")} ${have} Mb/s ${t("stačí", "is enough")}</span>` : `<span class="bad">${t("Tvůj upload", "Your upload")} ${have} Mb/s ${t("nestačí – vypni některou platformu nebo sniž datový tok v OBS", "isn't enough – turn off a platform or lower the bitrate in OBS")}</span>`) : `<span class="muted">${t("ještě neměřeno", "not measured yet")}</span>`}</span></div>
     ${upTest.error ? `<p class="error" style="margin-top:6px">${esc(upTest.error)}</p>` : ""}
   </div>
   ${kickOn ? `<div class="note warnbox">${ic("alert")}<span><b>${t("Kick partneři:", "Kick partners:")}</b> ${t("multistream musíš zapnout i u sebe na Kicku (nastavení kreátora). Kick za dobu souběžného vysílání krátí výplatu partnerům.", "you must also turn on multistreaming on Kick (creator settings). Kick reduces partner payouts while you stream elsewhere at the same time.")}</span></div>` : ""}
@@ -886,6 +937,7 @@ function render() {
   </aside><div class="mainwrap"><div class="topbar drag"><span class="crumb">Tejbot Assistent <span>›</span> <b>${cur ? cur[2] : ""}</b></span></div>${updBanner()}<main class="main"><div class="page" id="pg-${tab}">${body}</div></main></div>`);
   if (keep && document.querySelector(".main").scrollTop !== keep) document.querySelector(".main").scrollTop = keep;
   bind();
+  paintRelay({});
 }
 
 // ---------------------------------------------------------------- překreslení bez blikání
@@ -961,6 +1013,11 @@ async function openTab(k) {
   }
   if (k === "controls") cmds = S.config.commands.map((c) => ({ ...c }));
   if (k === "controls" || k === "obs" || k === "mic") lists = await tb.call("obsLists");
+  // Premium: na stránce Vysílání se živá čísla serveru aktualizují každých pár vteřin
+  if (PREM()) {
+    void tb.call("relayWatch", k === "stream");
+    if (k === "stream") void tb.call("relayStats").then((st) => paintRelay(st));
+  }
   if (k === "ytaudio") void loadYt();
   if (k === "stream" && !upTest.kbps) void tb.call("obsBitrate").then((kb) => ((upTest.kbps = kb), render()));
   if (k === "mic") {
@@ -999,6 +1056,13 @@ function bind() {
     apply(r.state);
   };
   on("#multion", "change", (el) => multiSave({ enabled: el.checked }));
+  on("[data-via]", "click", (el) => multiSave({ via: el.dataset.via }));
+  on("[data-relay]", "click", async (el) => {
+    const a = el.dataset.relay;
+    if (a === "ticket") return tb.call("openSite", "/podpora");
+    const r = await tb.call(a === "pc" ? "relayUsePc" : "relayRetry");
+    if (r && r.state) apply(r.state);
+  });
   on("[data-plat]", "change", (el) => multiSave({ targets: { [el.dataset.plat]: { on: el.checked } } }));
   on("[data-keyopen]", "click", (el) => {
     keyOpen = keyOpen === el.dataset.keyopen ? "" : el.dataset.keyopen;
@@ -1617,6 +1681,7 @@ tb.on("level", (n) => {
   const el = document.getElementById("miclevel");
   if (el) el.style.width = `${Math.round(Math.min(1, Math.sqrt(n)) * 100)}%`;
 });
+tb.on("relayStats", (st) => paintRelay(st));
 tb.on("state", async (s) => {
   const before = S;
   S = s;
