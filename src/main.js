@@ -175,6 +175,11 @@ async function refreshMe() {
       if (webState !== "ok") webState = "offline"; // krátký výpadek internetu nic nevypíná
     }
   }
+  // testeři (a Owner v seznamu Testeři) dostávají i testovací verze; ostatním se nabízí jen běžné vydání
+  if (updater && updater.allowPrerelease !== tester) {
+    updater.allowPrerelease = tester;
+    if (update.status !== "ready" && update.status !== "downloading") updater.checkForUpdates().catch(() => {});
+  }
   if (before !== `${webState}|${!!premium.active}|${tester}`) applyState();
   pushState();
 }
@@ -898,6 +903,7 @@ function setupUpdater() {
   try {
     updater = require("electron-updater").autoUpdater;
     updater.autoDownload = true;
+    updater.allowPrerelease = tester;
     updater.autoInstallOnAppQuit = true;
     updater.on("checking-for-update", () => setUpdate({ status: "checking", error: "" }));
     updater.on("update-not-available", () => setUpdate({ status: "none" }));
