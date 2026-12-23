@@ -28,8 +28,8 @@ const t = (cs, en) => {
   }
   return en;
 };
-const LOCALE = { cs: "cs-CZ", en: "en-GB", sk: "sk-SK", de: "de-DE", pl: "pl-PL" };
-const LANG_LIST = [["cs", "Čeština"], ["en", "English"], ["sk", "Slovenčina"], ["de", "Deutsch"], ["pl", "Polski"]];
+const LOCALE = { cs: "cs-CZ", en: "en-GB", sk: "sk-SK", de: "de-DE", pl: "pl-PL", hu: "hu-HU", ro: "ro-RO" };
+const LANG_LIST = [["cs", "Čeština"], ["en", "English"], ["sk", "Slovenčina"], ["de", "Deutsch"], ["pl", "Polski"], ["hu", "Magyar"], ["ro", "Română"]];
 const loc = () => LOCALE[S.config.lang] || "en-GB";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 

@@ -151,6 +151,7 @@ function registerHotkeys() {
 }
 
 /** Zeptá se webu, ke kterému kanálu aplikace patří a jestli má Premium */
+let retryMe = null;
 async function refreshMe() {
   const cfg = config.get();
   const before = `${webState}|${!!premium.active}|${tester}`;
@@ -181,6 +182,9 @@ async function refreshMe() {
     if (update.status !== "ready" && update.status !== "downloading") updater.checkForUpdates().catch(() => {});
   }
   if (before !== `${webState}|${!!premium.active}|${tester}`) applyState();
+  // web zatím neodpověděl (třeba start počítače dřív, než naběhne internet) -> zkusit za chvíli, ne až za 10 minut
+  clearTimeout(retryMe);
+  if (webState === "offline") retryMe = setTimeout(refreshMe, 15_000);
   pushState();
 }
 
@@ -212,8 +216,8 @@ function fullState() {
     config: { ...cfg, token: undefined, obs: { ...cfg.obs, password: cfg.obs.password ? "••••••" : "" }, multi: undefined },
     // multistream bez klíčů ke streamu
     multi: multi.view(),
-    // překlady pro okno (jen pro slovenštinu, němčinu a polštinu)
-    i18n: ["sk", "de", "pl"].includes(cfg.lang) ? require("./i18n").dict(cfg.lang) : null,
+    // překlady pro okno (čeština a angličtina jsou přímo v kódu)
+    i18n: require("./i18n").dict(cfg.lang),
     hasObsPassword: !!cfg.obs.password,
     obs: obs.state(),
     track: media.current(),
@@ -533,7 +537,7 @@ handle("finishSetup", () => {
 });
 handle("saveSettings", (patch) => {
   const cfg = config.get();
-  if (["cs", "en", "sk", "de", "pl"].includes(patch.lang)) cfg.lang = patch.lang;
+  if (require("./i18n").LANGS.includes(patch.lang)) cfg.lang = patch.lang;
   if (typeof patch.autostart === "boolean") {
     cfg.autostart = patch.autostart;
     if (app.isPackaged) setAutostart(cfg.autostart);
@@ -642,6 +646,14 @@ function resultsNote(list) {
     bad.length ? L(` ${bad.join(", ")} se nepodařilo změnit (chybí oprávnění?).`, ` Couldn't change ${bad.join(", ")} (missing permission?).`) : "",
   ].join("");
 }
+/** proč multistream nejde spustit (bez toho by OBS vysílalo do prázdna, nebo jen na původní platformu) */
+function multiProblem(why) {
+  if (why === "full") return L("Server pro multistream je teď plný. V záložce Vysílání zvol „Vysílat teď z PC“, nebo to zkus za chvíli.", "The multistream server is full right now. Pick “Stream from PC now” in the Streaming tab, or try again in a moment.");
+  if (why === "bitrate") return L("Server pro multistream nebere tak vysoký datový tok. Sniž ho v OBS, nebo zvol „Vysílat teď z PC“.", "The multistream server doesn't accept such a high bitrate. Lower it in OBS, or pick “Stream from PC now”.");
+  if (why === "offline") return L("Server pro multistream teď neodpovídá. V záložce Vysílání zvol „Vysílat teď z PC“, nebo to zkus za chvíli.", "The multistream server isn't responding. Pick “Stream from PC now” in the Streaming tab, or try again in a moment.");
+  return L("Multistream se nepodařilo připravit. Zkontroluj ho v záložce Vysílání.", "Couldn't prepare multistream. Check it in the Streaming tab.");
+}
+remote.setMultiProblem(multiProblem);
 handle("goLive", async (o) => {
   const opt = o && typeof o === "object" ? o : {};
   if (!obs.state().connected && !(o && o.noStart)) return { ok: false, message: L("OBS není připojené. Je spuštěné a má zapnutý WebSocket server?", "OBS isn't connected. Is it running with the WebSocket server enabled?") };
@@ -700,6 +712,8 @@ handle("goLive", async (o) => {
       if (cfg.multi && cfg.multi.enabled) {
         await multi.sync();
         await new Promise((r) => setTimeout(r, 700));
+        const bad = multi.problem();
+        if (bad) return { ok: false, message: multiProblem(bad) };
       }
       obs.markSelfStart();
       await obs.call("StartStream");
@@ -940,6 +954,11 @@ function notifyUpdate(version) {
 }
 function installNow() {
   if (!updater || update.status !== "ready") return;
+  // instalace aplikaci zavře a s ní by spadl i stream, který přes ni jde
+  if (multi.liveViaUs()) {
+    showWindow();
+    return void send("toast", { ok: false, message: L("Teď vysíláš přes aplikaci. Novou verzi nainstaluj až po streamu, jinak by stream spadl.", "You're streaming through the app. Install the new version after the stream, otherwise the stream would drop.") });
+  }
   quitting = true;
   updater.quitAndInstall(true, true);
 }

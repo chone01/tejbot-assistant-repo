@@ -117,12 +117,18 @@ function spawnRelay() {
     if (!status.live && obs.state().streaming) setStatus({ state: "live", live: true });
   });
   p.on("exit", (code) => {
-    if (proc === p) proc = null;
+    if (proc !== p) return; // ukončili jsme ho sami a už může běžet nový – starý nesmí přepsat jeho stav
+    proc = null;
     // konec streamu v OBS ukončí i ffmpeg → znovu poslouchat na další stream
     setStatus({ state: want ? "ready" : "off", live: false, detail: code && code !== 255 ? last : "" });
     if (want) restartTimer = setTimeout(spawnRelay, code ? 3000 : 500);
   });
-  p.on("error", (e) => setStatus({ state: "error", detail: String(e.message || e).slice(0, 200) }));
+  p.on("error", (e) => {
+    if (proc !== p) return;
+    proc = null; // nespustil se (třeba ho blokuje antivir) -> bez tohohle by se to už nikdy nezkusilo znovu
+    setStatus({ state: "error", detail: String(e.message || e).slice(0, 200) });
+    if (want) restartTimer = setTimeout(spawnRelay, 10_000);
+  });
 }
 
 function killRelay() {
@@ -170,10 +176,15 @@ async function restoreObs() {
 }
 
 /** vyžádá si místo na serveru; při neúspěchu nastaví stav a za chvíli to zkusí znovu */
-async function acquireGrant() {
+async function acquireGrant(refresh = false) {
   const list = targets().map(([k, t]) => ({ id: k, server: String(t.server || PLATFORMS[k].server).replace(/\/+$/, ""), key: t.key }));
   const kbps = obs.state().connected ? await obsBitrate() : 8000;
   const r = await relayclient.request(list, kbps);
+  if (refresh) {
+    // jen prodloužení povolení: rozjetého streamu se nesmí dotknout, a když server zrovna neodpoví, platí dál to staré
+    if (r.ok) grant = { url: r.url, key: r.key };
+    if (r.ok || obs.state().streaming || r.reason === "offline" || r.reason === "error") return true;
+  }
   if (r.ok) {
     grant = { url: r.url, key: r.key };
     pcNow = false;
@@ -181,7 +192,7 @@ async function acquireGrant() {
     clearInterval(grantTimer);
     // povolení na serveru se obnovuje (platí 12 h)
     grantTimer = setInterval(() => {
-      if (serverWanted() && grant) void acquireGrant().catch(() => {});
+      if (serverWanted() && grant) void acquireGrant(true).catch(() => {});
     }, 30 * 60_000);
     grantTimer.unref && grantTimer.unref();
     relayclient.keepAlive(true);
@@ -350,7 +361,10 @@ let wasStreaming = false;
 obs.events.on("state", (st) => {
   const now = !!(st && st.connected);
   const streaming = !!(st && st.streaming);
-  if (now && !wasConnected) {
+  if (now && !wasConnected && pending && !streaming) {
+    // změna nastavení čekala na konec streamu a OBS se mezitím odpojilo
+    void sync().catch(() => {});
+  } else if (now && !wasConnected) {
     if (cfg().enabled && targets().length) {
       const direct = targets().length === 1;
       if (!direct && serverWanted()) {
@@ -379,10 +393,17 @@ obs.events.on("state", (st) => {
     relayclient.trackMine(false);
   }
   // stream skončil a během něj se měnilo nastavení -> teď ho použít
-  if (wasStreaming && !streaming && pending) void sync().catch(() => {});
+  // (jen když je OBS připojené: při výpadku spojení s OBS stream dál běží a přepojení by ho shodilo)
+  if (now && wasStreaming && !streaming && pending) void sync().catch(() => {});
   wasStreaming = streaming;
 });
 
+/** proč teď přes multistream nejde začít vysílat ("" = jde): full | bitrate | offline | error */
+const problem = () => {
+  if (!cfg().enabled || targets().length < 1) return "";
+  if (serverWanted() && targets().length > 1 && !grant) return status.srv === "ready" ? "" : status.srv || "offline";
+  return status.state === "error" ? "error" : "";
+};
 /** běží teď stream přes multistream? (ukončení aplikace by ho shodilo) */
 const liveViaUs = () => !!obs.state().streaming && (!!proc || status.mode === "direct") && !!cfg().enabled;
 // stream přes server nezávisí na aplikaci (ukončení Assistenta ho neshodí)
@@ -391,4 +412,4 @@ relayclient.events.on("stats", (st) => {
   if (status.srv === "full" && st.free > 0 && serverWanted() && !obs.state().streaming) void sync().catch(() => {});
   events.emit("relay", st);
 });
-module.exports = { events, PLATFORMS, setAllow, setPremium, usePcNow, retryServer, relayWatch: (on) => relayclient.watch(on), relaySnapshot: () => relayclient.snapshot(), view, save, sync, uploadTest, obsBitrate, liveViaUs, restore: restoreObs, stop: () => ((want = false), killRelay(), clearTimeout(retryTimer), clearInterval(grantTimer)), endServer: () => (grant ? relayclient.end() : Promise.resolve()) };
+module.exports = { events, PLATFORMS, problem, setAllow, setPremium, usePcNow, retryServer, relayWatch: (on) => relayclient.watch(on), relaySnapshot: () => relayclient.snapshot(), view, save, sync, uploadTest, obsBitrate, liveViaUs, restore: restoreObs, stop: () => ((want = false), killRelay(), clearTimeout(retryTimer), clearInterval(grantTimer)), endServer: () => (grant ? relayclient.end() : Promise.resolve()) };

@@ -20,6 +20,7 @@ let sceneTimer = null;
 let asker = async () => false; // okno se zeptá streamera (nastaví main.js)
 let onDone = () => {};
 let isPremium = () => false;
+let multiProblem = () => "";
 const waiting = new Map(); // id -> { cmd, since } (čeká na připojení OBS)
 const handled = new Set();
 // vyřízené povely si pamatujeme jen posledních 500 (jinak by seznam rostl celé dny)
@@ -60,15 +61,20 @@ async function alertsOnTop(scene) {
   }
 }
 
+/** druh zdroje v OBS ("" = takový zdroj tam není) */
+const kindOf = (inputName) => obs.call("GetInputSettings", { inputName }).then((r) => String(r.inputKind || "?"), () => "");
+
 /** Přidá (nebo u stejného názvu přepíše) zdroj Prohlížeč do OBS */
 async function addSource(p) {
-  const name = String(p.name || "TejBot").slice(0, 80);
   const settings = { url: String(p.url), width: Number(p.width) || 1920, height: Number(p.height) || 1080 };
-  const exists = await obs.call("GetInputSettings", { inputName: name }).then(
-    () => true,
-    () => false
-  );
-  if (exists) {
+  let name = String(p.name || "TejBot").slice(0, 80);
+  // stejně pojmenovaný zdroj už může být něco jiného (kamera, obrázek) – ten nepřepisovat, přidat vedle
+  let kind = await kindOf(name);
+  if (kind && kind !== "browser_source") {
+    name = `${name} (TejBot)`;
+    kind = await kindOf(name);
+  }
+  if (kind) {
     await obs.call("SetInputSettings", { inputName: name, inputSettings: settings, overlay: true });
     return L(`Zdroj „${name}“ už v OBS byl, změnil se mu odkaz.`, `Source “${name}” was already in OBS, its link was updated.`);
   }
@@ -97,8 +103,10 @@ async function handle(cmd) {
           // multistream: OBS ať míří na Assistenta a přeposílání poslouchá (stejně jako tlačítko v aplikaci)
           const c = config.get();
           if (c.multi && c.multi.enabled) {
-            await require("./multistream").sync().catch(() => {});
+            await multi.sync().catch(() => {});
             await new Promise((r) => setTimeout(r, 700));
+            const bad = multi.problem();
+            if (bad) return report(cmd.id, "error", multiProblem(bad));
           }
           obs.markSelfStart();
           await obs.call("StartStream");
@@ -243,5 +251,6 @@ module.exports = {
   setAsker: (fn) => (asker = fn),
   setOnDone: (fn) => (onDone = fn),
   setPremium: (fn) => (isPremium = fn),
+  setMultiProblem: (fn) => (multiProblem = fn),
   reportScenes,
 };
