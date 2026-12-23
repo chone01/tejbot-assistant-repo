@@ -73,7 +73,15 @@ const ICONS = {
   film: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M7 3v18M17 3v18M3 7.5h4M3 12h18M3 16.5h4M17 7.5h4M17 16.5h4"/>',
 };
 const ic = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
-const chip = (n, tone = "") => `<span class="chip ${tone}">${ic(n)}</span>`;
+const chip = (n, tone = "") => ic(n, tone);
+// oficiální loga platforem (Simple Icons)
+const BRANDS = {
+  kick: ["#53FC19", "M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"],
+  twitch: ["#9146FF", "M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"],
+  youtube: ["#FF0000", "M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"],
+  spotify: ["#1ED760", "M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"],
+};
+const brand = (k, cls = "logo-p") => (BRANDS[k] ? `<svg class="${cls}" viewBox="0 0 24 24" fill="${BRANDS[k][0]}" aria-hidden="true"><path d="${BRANDS[k][1]}"/></svg>` : "");
 // Aplikace je zdarma; Premium odemyká ovládání OBS a webu zkratkou, hlas, presety a odkazy od pomocníků
 const PREM = () => !!(S && S.premium && S.premium.active);
 const PREM_TABS = ["mic"];
@@ -181,13 +189,8 @@ function screenSetup() {
 
 // menu po skupinách: [klíč, ikona, název]
 const NAV = () => [
-  ["", [["home", "home", t("Přehled", "Overview")]]],
-  [t("Stream", "Stream"), [["stream", "radio", t("Vysílání a multistream", "Streaming & multistream")], ["clips", "film", t("Klipy", "Clips")], ["obs", "monitorup", t("Do OBS", "To OBS")]]],
-  [t("Zvuk", "Sound"), [["mic", "sliders", t("Mikrofon", "Microphone")], ["music", "music", t("Hudba ve streamu", "Music on stream")], ["ytaudio", "radio", t("Zvuk pro YouTube", "Sound for YouTube")]]],
-  [t("Ovládání", "Control"), [["controls", "keyboard", t("Zkratky a hlas", "Hotkeys & voice")]]],
-  [t("Aplikace", "App"), [["settings", "settings", t("Nastavení a OBS", "Settings & OBS")]]],
+  ["", [["home", "home", t("Přehled", "Overview")], ["stream", "radio", t("Vysílání", "Streaming")], ["clips", "film", t("Klipy", "Clips")], ["mic", "sliders", t("Mikrofon", "Microphone")], ["music", "music", t("Hudba", "Music")], ["ytaudio", "globe", t("Zvuk pro YouTube", "Sound for YouTube")], ["controls", "keyboard", t("Zkratky a hlas", "Hotkeys & voice")], ["obs", "monitorup", t("Do OBS", "To OBS")], ["settings", "settings", t("Nastavení", "Settings")]]],
 ];
-const TABS = () => NAV().flatMap(([, items]) => items);
 
 function obsLabel() {
   if (S.obs.connected) return ["ok", t("Připojeno", "Connected")];
@@ -218,38 +221,166 @@ function hotkeyOf(action) {
   const c = S.config.commands.find((x) => x.action === action && x.hotkey);
   return c ? `<span class="kbd">${c.hotkey.split("+").map((k) => `<span>${esc(k)}</span>`).join("+")}</span>` : "";
 }
+// ---- Přehled: živá čísla z OBS a název s kategorií z platforem
+let homeInfo = null; // poslední název a kategorie
+let infoAt = 0;
+let live = { ms: 0, at: 0, bytes: 0, kbps: 0, skipped: 0, total: 0, recording: false, muted: null, hist: Array(50).fill(0) };
+async function loadInfo() {
+  // nejvýš jednou za 5 minut (a hned po uložení z okna „Začít vysílat“)
+  if (!S || S.web !== "ok" || Date.now() - infoAt < 300000) return;
+  infoAt = Date.now();
+  const r = await tb.call("streamInfo");
+  if (r && r.ok) {
+    homeInfo = r;
+    if (tab === "home") render();
+  }
+}
+const clock = () => {
+  if (!S.obs.streaming || !live.at) return "0:00:00";
+  const s = Math.floor((live.ms + (Date.now() - live.at)) / 1000);
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+};
+const kbpsText = () => (S.obs.streaming && live.kbps ? `${fmtK(live.kbps)} kb/s` : "–");
+const dropText = () => (S.obs.streaming && live.total ? `${((live.skipped / live.total) * 100).toFixed(live.skipped ? 1 : 0)} %` : "–");
+const setText = (id, v) => {
+  const el = document.getElementById(id);
+  if (el && el.textContent !== v) el.textContent = v;
+};
+function drawSpark() {
+  const cv = document.getElementById("spark");
+  if (!cv) return;
+  const cx = cv.getContext("2d");
+  const max = Math.max(1000, ...live.hist) * 1.15;
+  cx.clearRect(0, 0, cv.width, cv.height);
+  cx.beginPath();
+  live.hist.forEach((p, i) => {
+    const x = (i / (live.hist.length - 1)) * cv.width;
+    const y = cv.height - 5 - (p / max) * (cv.height - 10);
+    if (i) cx.lineTo(x, y);
+    else cx.moveTo(x, y);
+  });
+  cx.strokeStyle = S.obs.streaming ? "#a3e635" : "#2f3237";
+  cx.lineWidth = 3;
+  cx.lineJoin = "round";
+  cx.stroke();
+}
+let statsBusy = false;
+async function pollStats() {
+  if (statsBusy || document.hidden || !S || tab !== "home" || !S.obs.connected) return;
+  statsBusy = true;
+  const r = await tb.call("obsStats");
+  statsBusy = false;
+  if (!r) return;
+  const now = Date.now();
+  const kbps = r.ms && live.bytes && r.bytes >= live.bytes && now > live.at ? Math.round(((r.bytes - live.bytes) * 8) / (now - live.at)) : 0;
+  const changed = r.recording !== live.recording || r.muted !== live.muted;
+  live = { ...live, ...r, at: now, kbps: r.ms ? kbps || live.kbps : 0, hist: [...live.hist.slice(1), r.ms ? kbps || live.kbps : 0] };
+  if (changed && tab === "home") return render();
+  setText("tm", clock());
+  setText("kb", kbpsText());
+  setText("dr", dropText());
+  setText("obsnode", S.obs.streaming && live.kbps ? kbpsText() : t("Připojeno", "Connected"));
+  drawSpark();
+}
+setInterval(pollStats, 2000);
+setInterval(() => S && tab === "home" && !document.hidden && setText("tm", clock()), 1000);
+
+/** platformy, kam stream půjde (jen se zapnutým multistreamem) */
+const liveTargets = () => (S.multi.enabled ? Object.entries(S.multi.targets).filter(([, x]) => x.on && x.hasKey) : []);
+function platState(k) {
+  if (!S.obs.streaming) return ["", t("připraveno", "ready")];
+  if ((S.multi.failed || []).includes(k)) return ["err", t("spadlo", "failed")];
+  const x = S.multi.via === "server" && RS.mine && RS.mine.targets && RS.mine.targets[k];
+  if (x && x.state !== "live") return ["err", RS_LABEL()[x.state] || ""];
+  return ["run", t("běží", "live")];
+}
+const fan = (from, to, cls) => `<path d="M0 ${from} C55 ${from} 45 ${to} 100 ${to}"/><path class="f ${cls}" d="M0 ${from} C55 ${from} 45 ${to} 100 ${to}"/>`;
+const wire = (paths) => `<svg class="ln" viewBox="0 0 100 138" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
+function signalPath() {
+  const [, ol] = obsLabel();
+  const m = S.multi;
+  const list = liveTargets();
+  const obsNode = `<div class="node"><b>${ic("obs")}OBS</b><span class="muted small" id="obsnode">${S.obs.connected ? (S.obs.streaming && live.kbps ? kbpsText() : t("Připojeno", "Connected")) : ol}</span></div>`;
+  if (!list.length) {
+    return `<div class="path3 two3">${obsNode}${wire(fan(69, 69, ""))}<div class="node"><b>${ic("globe")}${t("Platforma z OBS", "Platform set in OBS")}</b><span class="muted small"><a data-tab="stream">${t("Zapnout", "Turn on")} multistream ›</a></span></div></div>`;
+  }
+  const many = list.length > 1;
+  const server = many && m.via === "server" && (!m.srv || m.srv === "ready");
+  const mid = server
+    ? [ic("zap"), t("Server TejBota", "TejBot server"), RS.total ? `${RS.free} ${t("volných míst", "free slots")}` : t("rozešle dál", "sends it on")]
+    : many
+      ? [ic("monitorup"), t("Z tvého PC", "From your PC"), `${list.length}×`]
+      : [ic("link"), t("Přímo", "Direct"), t("nastaveno v OBS", "set up in OBS")];
+  const n = list.length;
+  const box = n * 46 + (n - 1) * 7;
+  const height = (138 - (n - 1) * 7) / n;
+  const ys = list.map((_, i) => (box < 138 ? (138 - box) / 2 + i * 53 + 23 : i * (height + 7) + height / 2));
+  const paths = list.map(([k], i) => fan(69, Math.round(ys[i]), platState(k)[0] === "err" ? "er" : "")).join("");
+  const pls = list
+    .map(([k, x]) => {
+      const [cls, txt] = platState(k);
+      return `<div class="pl">${brand(k)}${esc(x.name)}<small class="${cls}">${txt}</small></div>`;
+    })
+    .join("");
+  return `<div class="path3">${obsNode}${wire(fan(69, 69, ""))}<div class="node"><b>${mid[0]}${mid[1]}</b><span class="muted small">${mid[2]}</span></div>${wire(paths)}<div class="pls">${pls}</div></div>`;
+}
 function tabHome() {
-  const [oc, ol] = obsLabel();
+  const on = S.obs.streaming;
   const tr = S.track;
-  const until = S.premium.lifetime ? t("napořád", "lifetime") : S.premium.until ? new Date(S.premium.until).toLocaleDateString(loc()) : "";
-  const act = (run, icon, label, sub, main = false) => {
+  void loadInfo();
+  const title = homeInfo && homeInfo.title;
+  const cat = homeInfo && homeInfo.category && homeInfo.category.name;
+  const today = new Date().toDateString();
+  const clipsToday = S.clips.filter((c) => new Date(c.at).toDateString() === today).length;
+  const act = (run, icon, label, sub, state = "") => {
     const locked = !PREM() && !isFreeAction(run);
-    return `<button class="act ${main ? "main" : ""} ${locked ? "locked" : ""}" data-run="${run}">${chip(icon, main ? "" : locked ? "gold" : "cyan")}<span>${label}<br /><span class="muted">${locked ? `${ic("crown")} Premium` : sub}</span></span></button>`;
+    return `<button class="q ${locked ? "locked" : state}" data-run="${run}"><span class="ib">${ic(icon)}</span><span>${label}<small>${locked ? "Premium" : sub}</small></span></button>`;
   };
-  return `<div class="head"><h1>${t("Ahoj", "Hi")}, ${esc(S.config.channel.name)} 👋${S.tester ? ` <span class="testerpill">🧪 TESTER</span>` : ""}</h1><p class="muted">${t("Aplikace běží u hodin i po zavření okna, aby fungovaly klávesové zkratky a hlasové povely.", "The app keeps running in the tray after you close the window so hotkeys and voice commands work.")}</p></div>
-  <div class="grid">
-    ${PREM() ? `<div class="stat premium"><div class="k">${ic("crown")} TejBot</div><div class="v"><span class="dot ok"></span><span class="t">Premium${until ? ` · ${esc(until)}` : ""}</span></div></div>` : `<div class="stat"><div class="k">${ic("crown")} TejBot</div><div class="v"><span class="dot"></span><span class="t">${t("Zdarma", "Free")} · <a data-open="/dashboard/${esc(S.config.channel.id)}/premium">Premium ›</a></span></div></div>`}
-    <div class="stat"><div class="k">${ic("obs")} OBS</div><div class="v"><span class="dot ${oc}"></span><span class="t">${ol}${S.obs.streaming ? ` · <b class="livetxt">${t("ŽIVĚ", "LIVE")}</b>` : ""}</span></div></div>
-    <div class="stat"><div class="k">${ic("radio")} Multistream</div><div class="v"><span class="dot ${S.multi.enabled ? (S.multi.state === "error" ? "bad" : "ok") : ""}"></span><span class="t">${S.multi.enabled ? `${multiCount()} ${t(multiCount() === 1 ? "platforma" : "platformy", multiCount() === 1 ? "platform" : "platforms")} · ${t("z PC", "from PC")}` : `<a data-tab="stream">${t("Zapnout", "Turn on")} ›</a>`}</span></div></div>
-  </div>
-  ${!S.obs.connected ? `<div class="card warnc"><div class="row sp"><div><h2 style="margin-bottom:4px">${chip("alert", "gold")}${t("OBS zatím není připojené", "OBS isn't connected yet")}</h2><p class="soft">${t("Spusť OBS a zapni v něm WebSocket server. Bez něj nejdou klipy ani ovládání OBS.", "Start OBS and enable its WebSocket server. Clips and OBS control need it.")}</p></div><button class="btn" data-tab="settings">${t("Jak na to", "How to")} ›</button></div></div>` : ""}
-  <div class="card">
-    <h2>${chip("zap")}${t("Rychlé akce", "Quick actions")}</h2>
-    <div class="golive ${S.obs.streaming ? "on" : ""}">
-      <div><b>${S.obs.streaming ? t("Právě vysíláš", "You're live") : t("Připraven na stream?", "Ready to stream?")}</b><span class="muted small">${S.obs.streaming ? t("Stream běží v OBS.", "The stream is running in OBS.") : t("Nejdřív si nastavíš název a kategorii, stream začne až potom.", "Set the title and category first, the stream starts after that.")}</span>${S.multi.enabled ? `<span class="pchips">${platChips()}</span>` : ""}</div>
-      ${S.obs.streaming ? `<span class="row" style="gap:8px"><button class="btn" id="golive">${ic("edit")} ${t("Název a kategorie", "Title & category")}</button><button class="btn danger" id="stopstream">${ic("power")} ${t("Ukončit vysílání", "End stream")}</button></span>` : `<button class="btn live" id="golive" ${S.obs.connected ? "" : "disabled"}>${ic("radio")} ${t("Začít vysílat", "Go live")} ${hotkeyOf("golive")}</button>`}
+  const muted = live.muted === true;
+  return `${!S.obs.connected ? `<div class="card warnc"><div class="row sp"><div><h2 style="margin-bottom:4px">${chip("alert", "gold")}${t("OBS zatím není připojené", "OBS isn't connected yet")}</h2><p class="soft">${t("Spusť OBS a zapni v něm WebSocket server. Bez něj nejdou klipy ani ovládání OBS.", "Start OBS and enable its WebSocket server. Clips and OBS control need it.")}</p></div><button class="btn" data-tab="settings">${t("Jak na to", "How to")} ›</button></div></div>` : ""}
+  <div class="card str ${on ? "on" : ""}">
+    <div class="top">
+      <div class="who">
+        <div class="row"><span class="st"><span class="dot"></span>${on ? t("Živě", "Live") : t("Offline", "Offline")}</span>${on ? `<span class="num timer" id="tm">${clock()}</span>` : ""}${S.tester ? `<span class="testerpill">TESTER</span>` : ""}</div>
+        <h1 title="${esc(title || "")}">${title ? esc(title) : `${t("Ahoj", "Hi")}, ${esc(S.config.channel.name)}`}</h1>
+        <p class="muted">${cat ? esc(cat) : on ? t("Stream běží v OBS.", "The stream is running in OBS.") : t("Připraven na stream?", "Ready to stream?")}</p>
+      </div>
+      ${on ? `<div class="row"><button class="btn" id="golive">${ic("edit")} ${t("Název a kategorie", "Title & category")}</button><button class="btn danger" id="stopstream">${ic("power")} ${t("Ukončit vysílání", "End stream")}</button></div>` : `<div class="row"><button class="btn live" id="golive" ${S.obs.connected ? "" : "disabled"}>${ic("radio")} ${t("Začít vysílat", "Go live")} ${hotkeyOf("golive")}</button></div>`}
     </div>
-    <div class="actions">
-      ${act("clip", "scissors", t("Uložit klip", "Save a clip"), hotkeyOf("clip") || t("posledních pár vteřin", "the last few seconds"), true)}
-      ${act("mic_toggle", "micoff", t("Ztlumit mikrofon", "Mute microphone"), hotkeyOf("mic_toggle") || t("zapnout / vypnout", "on / off"))}
-      ${act("record_toggle", "rec", t("Nahrávání", "Recording"), hotkeyOf("record_toggle") || t("spustit / zastavit", "start / stop"))}
-      ${act("open_clips", "folder", t("Složka s klipy", "Clips folder"), t("otevřít v počítači", "open on your computer"))}
+    ${signalPath()}
+    <div class="met">
+      <div><span class="muted small">${t("Datový tok", "Bitrate")}</span><div class="num" id="kb">${kbpsText()}</div></div>
+      <div><span class="muted small">${t("Ztracené snímky", "Dropped frames")}</span><div class="num" id="dr">${dropText()}</div></div>
+      <div><span class="muted small">${t("Klipů dnes", "Clips today")}</span><div class="num">${clipsToday}${clipsToday >= 24 ? "+" : ""}</div></div>
+      <canvas id="spark" width="520" height="84"></canvas>
     </div>
   </div>
-  <div class="card">
-    <div class="row sp" style="margin-bottom:12px"><h2 style="margin:0">${chip("film")}${t("Poslední klipy", "Latest clips")} ${S.clips.length ? `<span class="tag">${S.clips.length}</span>` : ""}</h2><button class="btn sm" data-tab="clips">${t("Všechny klipy", "All clips")} ›</button></div>
-    ${clipGrid(4)}
-  </div>`;
+  <div class="duo">
+    <div class="card">
+      <h2>${chip("zap")}${t("Rychlé akce", "Quick actions")}</h2>
+      <div class="qa">
+        ${act("clip", "scissors", t("Uložit klip", "Save a clip"), hotkeyOf("clip") || t("posledních pár vteřin", "the last few seconds"))}
+        ${act("mic_toggle", muted ? "micoff" : "mic", muted ? t("Mikrofon ztlumený", "Microphone muted") : t("Ztlumit mikrofon", "Mute microphone"), hotkeyOf("mic_toggle") || t("zapnout / vypnout", "on / off"), muted ? "red" : "")}
+        ${act("record_toggle", "rec", t("Nahrávání", "Recording"), live.recording ? t("běží", "live") : hotkeyOf("record_toggle") || t("spustit / zastavit", "start / stop"), live.recording ? "red" : "")}
+        ${act("open_clips", "folder", t("Složka s klipy", "Clips folder"), t("otevřít v počítači", "open on your computer"))}
+      </div>
+    </div>
+    <div class="card">
+      <h2>${chip("music")}${t("Hraje ve streamu", "Playing on stream")}</h2>
+      <div class="trk">${tr && tr.cover ? `<img class="cov" src="${esc(tr.cover)}" alt="" />` : `<span class="cov">${ic("music")}</span>`}
+        <div>${tr ? `<b>${esc(tr.title)}</b><span class="art muted small">${esc([tr.artist, tr.app].filter(Boolean).join(", "))}</span>${tr.duration_s ? `<div class="pr3"><i style="width:${Math.min(100, Math.round((tr.position_s / tr.duration_s) * 100))}%"></i></div>` : ""}` : `<span class="muted">${t("Nic nehraje.", "Nothing is playing.")}</span>`}</div>
+      </div>
+      <p class="muted small" style="margin-top:12px">${!PREM() ? `${t("Widget „Co poslouchám“ je součást Premium.", "The “Listening to” widget is part of Premium.")}` : S.config.music.enabled ? t("Widget „Co poslouchám“ posílá skladbu do streamu.", "The “Listening to” widget sends the track to the stream.") : `<a data-tab="music">${t("Zapnout widget „Co poslouchám“", "Turn on the “Listening to” widget")} ›</a>`}</p>
+    </div>
+  </div>
+  ${
+    S.clips.length
+      ? `<div class="minirow">${S.clips
+          .slice(0, 4)
+          .map((c) => `<button class="mc" data-play="${esc(c.name)}" title="${esc(c.name)}"><span class="th"><video src="tbclip://clip/${encodeURIComponent(c.name)}#t=1" preload="metadata" muted tabindex="-1"></video></span><span class="t"><span>${esc(c.name.replace(/\.[^.]+$/, ""))}</span><small>${when(c.at)}</small></span></button>`)
+          .join("")}</div>`
+      : `<div class="card">${clipGrid(4)}</div>`
+  }`;
 }
 
 /** mřížka klipů (max = kolik ukázat) */
@@ -411,13 +542,15 @@ function modesBlock(m, n, kbps) {
   const pcNeed = Math.round(((kbps * platforms) / 1000) * 1.25 * 10) / 10;
   const srvNeed = Math.round((kbps / 1000) * 1.25 * 10) / 10;
   const server = m.via === "server";
-  const pcBox = `<div class="mopt ${server ? "" : "on"}" ${PREM() && server ? 'data-via="pc" style="cursor:pointer"' : ""}>${server ? "" : `<span class="mst act">${t("POUŽÍVÁŠ", "IN USE")}</span>`}<b>${t("Z tvého PC", "From your PC")}</b><p class="muted small">${t("Zdarma. Assistent pošle stejné video na každou zapnutou platformu – potřebuješ upload na všechny najednou.", "Free. The Assistent sends the same video to each platform you turn on – you need upload for all of them at once.")}</p></div>`;
+  const head = (icon, name, extra) => `<b>${ic(icon)}${name}${extra}</b>`;
+  const need = (mbps, color) => `<p class="small" style="margin-top:9px">${t("Potřebuješ upload", "You need upload of")} <b class="num" style="color:${color}">${mbps} Mb/s</b></p>`;
+  const pcBox = `<div class="v ${server ? "" : "on"}" ${PREM() && server ? 'data-via="pc" role="button" tabindex="0"' : ""}>${head("monitorup", t("Z tvého PC", "From your PC"), PREM() ? `<span class="rd"></span>` : "")}<p class="muted small" style="margin-top:5px">${t("Zdarma. Assistent pošle stejné video na každou zapnutou platformu – potřebuješ upload na všechny najednou.", "Free. The Assistent sends the same video to each platform you turn on – you need upload for all of them at once.")}</p>${need(pcNeed, "var(--gold)")}</div>`;
   if (!PREM()) {
-    return `<div class="modes">${pcBox}<div class="mopt prem lockc"><span class="mst soon">${ic("crown")} Premium</span><b>${t("Přes TejBot server", "Through the TejBot server")}</b><p class="muted small">${t("Pošleš jeden přenos a server ho rozešle všude. Stačí upload na jednu platformu: asi", "You send one stream and the server sends it everywhere. Upload for one platform is enough:")} <b style="display:inline;padding:0">${srvNeed} Mb/s</b> ${t("místo", "instead of")} ${pcNeed} Mb/s.</p></div></div>`;
+    return `<div class="via">${pcBox}<div class="v prem">${head("zap", t("Přes TejBot server", "Through the TejBot server"), `<span class="pg-tag">${ic("crown")} Premium</span>`)}<p class="muted small" style="margin-top:5px">${t("Pošleš jeden přenos a server ho rozešle všude. Stačí upload na jednu platformu: asi", "You send one stream and the server sends it everywhere. Upload for one platform is enough:")} <b>${srvNeed} Mb/s</b> ${t("místo", "instead of")} ${pcNeed} Mb/s.</p></div></div>`;
   }
-  const live = `<div class="small" style="margin-top:8px">${t("Vytížení serveru", "Server load")}: <b style="display:inline;padding:0" data-rs="live">${RS.live}</b> ${t("streamuje", "streaming")} · <b style="display:inline;padding:0" data-rs="free">${RS.free}</b> ${t("volných míst", "free slots")}</div>`;
-  const srvBox = `<div class="mopt prem ${server ? "on" : ""}" ${server ? "" : 'data-via="server" style="cursor:pointer"'}>${server ? `<span class="mst act">${t("POUŽÍVÁŠ", "IN USE")}</span>` : `<span class="mst soon">${ic("crown")} Premium</span>`}<b>${t("Přes TejBot server", "Through the TejBot server")}</b><p class="muted small">${t("Pošleš jeden přenos a server ho rozešle všude. S jednou zapnutou platformou jde stream rovnou na ni.", "You send one stream and the server sends it everywhere. With only one platform turned on the stream goes straight to it.")}</p>${server ? `<div class="small" style="margin-top:8px">${t("Tvůj bitrate", "Your bitrate")}: <b style="display:inline;padding:0">${fmtK(kbps)} kb/s</b> × ${platforms} ${t("platformy", "platforms")} → ${t("potřebný upload", "upload needed")} <b style="display:inline;padding:0">${srvNeed} Mb/s</b> <span class="muted">(${t("z PC", "from PC")}: ${pcNeed} Mb/s)</span></div>` : ""}${live}</div>`;
-  return `<div class="modes">${pcBox}${srvBox}</div>`;
+  const load = `<p class="muted small" style="margin-top:6px">${t("Vytížení serveru", "Server load")}: <b data-rs="live">${RS.live}</b> ${t("streamuje", "streaming")}, <b data-rs="free">${RS.free}</b> ${t("volných míst", "free slots")}</p>`;
+  const srvBox = `<div class="v ${server ? "on" : ""}" ${server ? "" : 'data-via="server" role="button" tabindex="0"'}>${head("zap", t("Přes TejBot server", "Through the TejBot server"), `<span class="rd"></span>`)}<p class="muted small" style="margin-top:5px">${t("Pošleš jeden přenos a server ho rozešle všude. S jednou zapnutou platformou jde stream rovnou na ni.", "You send one stream and the server sends it everywhere. With only one platform turned on the stream goes straight to it.")}</p>${need(srvNeed, "var(--brand-2)")}${load}</div>`;
+  return `<div class="via">${srvBox}${pcBox}</div>`;
 }
 function serverNote(m) {
   if (m.via !== "server" || !m.srv || m.srv === "ready") return "";
@@ -430,12 +563,11 @@ function serverNote(m) {
         : `<b>${t("Server se neozývá", "The server isn't responding")}</b><p class="muted small">${t("Zkusím to znovu. Mezitím můžeš vysílat z PC.", "I'll try again. In the meantime you can stream from your PC.")}</p>`;
   return `<div class="card warnc">${text}${btns}</div>`;
 }
-const PLAT_COLOR = { kick: "#53fc18", twitch: "#9146ff", youtube: "#ff3b3b" };
 const multiCount = () => Object.values(S.multi.targets).filter((x) => x.on && x.hasKey).length;
 const platChips = () =>
   Object.entries(S.multi.targets)
     .filter(([, x]) => x.on && x.hasKey)
-    .map(([k, x]) => `<span class="pchip"><i style="background:${PLAT_COLOR[k]}"></i>${esc(x.name)}</span>`)
+    .map(([k, x]) => `<span class="pchip">${brand(k)}${esc(x.name)}</span>`)
     .join("");
 let upTest = { running: false, mbps: 0, kbps: 0, error: "" };
 let keyOpen = "";
@@ -470,7 +602,7 @@ function tabStream() {
     ${Object.entries(m.targets)
       .map(
         ([k, x]) => `<div class="plat">
-      <span class="plg" style="background:${PLAT_COLOR[k]}">${esc(x.name.slice(0, 1))}</span>
+      ${brand(k)}
       <span class="pnm"><b>${esc(x.name)}</b>${m.via === "server" && x.on ? `<span class="muted small" data-rp="${k}" style="display:block"></span>` : ""}${(m.failed || []).includes(k) ? `<span class="bad">${t("Nepodařilo se připojit – zkontroluj klíč ke streamu. Ostatní platformy jedou dál.", "Couldn't connect – check the stream key. The other platforms keep going.")}</span>` : x.hasKey ? `<span class="okt">${ic("check")} ${t("klíč ke streamu uložený", "stream key saved")}</span>` : `<span class="muted small">${t("vlož klíč ke streamu", "paste the stream key")}</span>`}</span>
       <button class="btn sm ghost" data-keyopen="${k}">${x.hasKey ? t("Změnit klíč", "Change key") : t("Vložit klíč", "Add key")}</button>
       <label class="switch"><input type="checkbox" data-plat="${k}" ${x.on ? "checked" : ""} ${x.hasKey ? "" : "disabled"} /><span></span></label>
@@ -923,21 +1055,25 @@ function render() {
   const prevMain = document.querySelector(".main");
   const keep = prevMain && render.tab === tab ? prevMain.scrollTop : 0;
   render.tab = tab;
-  const [oc] = obsLabel();
-  const cur = TABS().find(([k]) => k === tab);
+  const [oc, ol] = obsLabel();
+  const items = NAV().flatMap(([, list]) => list);
+  const cur = items.find(([k]) => k === tab);
+  const at = Math.max(0, items.findIndex(([k]) => k === tab));
+  const voiceOn = S.config.voice.enabled;
   paint(`<aside class="side">
-    <div class="logo drag"><img src="icon.png" alt="" /><span>Tejbot Assistent<small>${PREM() ? "Premium" : t("Zdarma", "Free")}</small></span></div>
-    <nav class="nav">${NAV()
-      .map(([g, items]) => `${g ? `<div class="grp">${esc(g)}</div>` : ""}${items.map(([k, i, n]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${ic(i)}<span>${n}</span>${!PREM() && PREM_TABS.includes(k) ? `<span class="navlock" title="Premium">${ic("crown")}</span>` : ""}${k === "settings" && !S.obs.connected ? `<span class="badge dot warn" title="${t("OBS není připojené", "OBS isn't connected")}"></span>` : ""}</button>`).join("")}`)
-      .join("")}</nav>
+    <div class="logo drag"><img src="icon.png" alt="" /><span>Tej<i>Bot</i><small>Assistent</small></span></div>
+    <div class="chan">${ch.avatar ? `<img src="${esc(ch.avatar)}" alt="" />` : `<span class="ava">${esc((ch.name || "?").slice(0, 1).toUpperCase())}</span>`}<span style="min-width:0"><span class="nm" style="display:block">${esc(ch.name)}</span>${PREM() ? `<span class="pr">${ic("crown")} Premium</span>` : `<span class="pr free">${t("Zdarma", "Free")}</span>`}</span></div>
+    <nav class="nav"><i class="glide" style="--i:${at}"></i>${items.map(([k, i, n]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}" title="${n}"><span class="ib">${ic(i)}</span><span>${n}</span>${!PREM() && PREM_TABS.includes(k) ? `<span class="navlock" title="Premium">${ic("crown")}</span>` : ""}${k === "settings" && !S.obs.connected ? `<span class="badge dot warn" title="${t("OBS není připojené", "OBS isn't connected")}"></span>` : ""}</button>`).join("")}</nav>
     <div class="foot">
-      <div class="chan">${ch.avatar ? `<img src="${esc(ch.avatar)}" alt="" />` : `<span class="ava">${esc((ch.name || "?").slice(0, 1).toUpperCase())}</span>`}<span style="min-width:0"><span class="nm" style="display:block">${esc(ch.name)}</span>${PREM() ? `<span class="pr">${ic("crown")} PREMIUM</span>` : `<span class="pr free">${t("ZDARMA", "FREE")}</span>`}</span></div>
-      <div class="minis"><span class="mini" title="OBS"><span class="dot ${oc}"></span>OBS</span><span class="mini" title="${t("Hlasové povely", "Voice commands")}"><span class="dot ${S.voice.status === "listening" ? "ok" : S.config.voice.enabled ? "warn" : ""}"></span>${t("Hlas", "Voice")}</span><span class="mini" title="${t("Hudba", "Music")}"><span class="dot ${S.track ? "ok" : ""}"></span>${t("Hudba", "Music")}</span></div>
+      <div class="conn"><span class="dot ${oc}"></span>OBS<b>${ol}</b></div>
+      <div class="conn"><span class="dot ok"></span>TejBot<b>${t("Připojeno", "Connected")}</b></div>
+      ${voiceOn ? `<div class="conn"><span class="dot ${S.voice.status === "listening" ? "ok" : "warn"}"></span>${t("Hlas", "Voice")}<b>${voiceLabel()[0] === "ok" ? t("Poslouchám", "Listening") : t("připravuji", "starting")}</b></div>` : ""}
     </div>
-  </aside><div class="mainwrap"><div class="topbar drag"><span class="crumb">Tejbot Assistent <span>›</span> <b>${cur ? cur[2] : ""}</b></span></div>${updBanner()}<main class="main"><div class="page" id="pg-${tab}">${body}</div></main></div>`);
+  </aside><div class="mainwrap"><div class="topbar drag"><span class="crumb"><b>${cur ? cur[2] : ""}</b></span></div>${updBanner()}<main class="main"><div class="page" id="pg-${tab}">${body}</div></main></div>`);
   if (keep && document.querySelector(".main").scrollTop !== keep) document.querySelector(".main").scrollTop = keep;
   bind();
   paintRelay({});
+  drawSpark();
 }
 
 // ---------------------------------------------------------------- překreslení bez blikání
@@ -1015,8 +1151,9 @@ async function openTab(k) {
   if (k === "controls" || k === "obs" || k === "mic") lists = await tb.call("obsLists");
   // Premium: na stránce Vysílání se živá čísla serveru aktualizují každých pár vteřin
   if (PREM()) {
-    void tb.call("relayWatch", k === "stream");
-    if (k === "stream") void tb.call("relayStats").then((st) => paintRelay(st));
+    const watch = k === "stream" || (k === "home" && S.multi.enabled && S.multi.via === "server");
+    void tb.call("relayWatch", watch);
+    if (watch) void tb.call("relayStats").then((st) => (paintRelay(st), tab === "home" && render()));
   }
   if (k === "ytaudio") void loadYt();
   if (k === "stream" && !upTest.kbps) void tb.call("obsBitrate").then((kb) => ((upTest.kbps = kb), render()));
@@ -1595,8 +1732,11 @@ async function openGoLive(opts) {
     const r = await tb.call("goLive", { title, category: cat, record: !!($("#gl-rec") && $("#gl-rec").checked), changed, per: perOut, remember, only, noStart: !start });
     busy = false;
     toast(r);
-    if (r.ok) close();
-    else {
+    if (r.ok) {
+      infoAt = 0;
+      close();
+      if (tab === "home") render();
+    } else {
       b.disabled = false;
       b.innerHTML = html;
     }
@@ -1681,7 +1821,12 @@ tb.on("level", (n) => {
   const el = document.getElementById("miclevel");
   if (el) el.style.width = `${Math.round(Math.min(1, Math.sqrt(n)) * 100)}%`;
 });
-tb.on("relayStats", (st) => paintRelay(st));
+tb.on("relayStats", (st) => {
+  const key = () => JSON.stringify([RS.free, RS.total, RS.mine]);
+  const before = key();
+  paintRelay(st);
+  if (tab === "home" && key() !== before) render();
+});
 tb.on("state", async (s) => {
   const before = S;
   S = s;
@@ -1692,45 +1837,11 @@ tb.on("state", async (s) => {
   const screenChanged = !before || before.web !== s.web || before.config.setupDone !== s.config.setupDone;
   if (screenChanged || !typing) render();
 });
-tb.call("state").then(apply);
-
-// ---------------------------------------------------------------- jemný kouř v pozadí (jen design)
-// Pár rozmazaných šedých obláčků pomalu pluje vzhůru. Když je okno schované, nekreslí se nic.
-(function smoke() {
-  const cv = document.getElementById("smoke");
-  if (!cv) return;
-  const cx = cv.getContext("2d");
-  let W = 0, H = 0;
-  const fit = () => {
-    W = cv.width = innerWidth;
-    H = cv.height = innerHeight;
-  };
-  fit();
-  addEventListener("resize", fit);
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const puffs = Array.from({ length: 12 }, () => ({ x: Math.random(), y: 0.4 + Math.random() * 0.8, r: 140 + Math.random() * 240, vx: (Math.random() - 0.5) * 0.00002, vy: -0.000012 - Math.random() * 0.000015, a: 0.02 + Math.random() * 0.03, ph: Math.random() * 6 }));
-  let last = 0;
-  function frame(t) {
-    requestAnimationFrame(frame);
-    if (document.hidden || t - last < 50) return; // 20 snímků za vteřinu stačí
-    const dt = last ? t - last : 16;
-    last = t;
-    cx.clearRect(0, 0, W, H);
-    for (const p of puffs) {
-      if (!still) {
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        if (p.y < -0.3) (p.y = 1.25), (p.x = Math.random());
-      }
-      const a = p.a * (0.75 + 0.25 * Math.sin(t / 3500 + p.ph));
-      const g = cx.createRadialGradient(p.x * W, p.y * H, 0, p.x * W, p.y * H, p.r);
-      g.addColorStop(0, `rgba(205,209,218,${a})`);
-      g.addColorStop(1, "rgba(205,209,218,0)");
-      cx.fillStyle = g;
-      cx.beginPath();
-      cx.arc(p.x * W, p.y * H, p.r, 0, 7);
-      cx.fill();
-    }
-  }
-  requestAnimationFrame(frame);
-})();
+tb.call("state").then((s) => {
+  apply(s);
+  if (tab === "home") void openTab("home");
+});
+// schované okno se serveru neptá
+document.addEventListener("visibilitychange", () => {
+  if (S && PREM()) void tb.call("relayWatch", !document.hidden && (tab === "stream" || (tab === "home" && S.multi.enabled && S.multi.via === "server")));
+});

@@ -65,11 +65,11 @@ function createWindow() {
     height: 760,
     minWidth: 880,
     minHeight: 560,
-    backgroundColor: "#07080c",
+    backgroundColor: "#000000",
     title: "Tejbot Assistent",
     // vlastní horní lišta (tmavá, splývá s aplikací); tlačítka minimalizovat/zavřít kreslí systém
     titleBarStyle: "hidden",
-    titleBarOverlay: { color: "#00000000", symbolColor: "#c9cbd3", height: 50 },
+    titleBarOverlay: { color: "#00000000", symbolColor: "#c9cbd3", height: 44 },
     icon: path.join(__dirname, "..", "assets", "icon.png"),
     autoHideMenuBar: true,
     show: !process.argv.includes("--hidden"),
@@ -758,6 +758,21 @@ handle("uploadTest", async () => {
   }
 });
 handle("obsBitrate", async () => (obs.state().connected ? multi.obsBitrate() : 8000));
+// živá čísla pro Přehled (jen dotaz do OBS v tomhle počítači)
+handle("obsStats", async () => {
+  if (!obs.state().connected) return null;
+  const name = config.get().obs.mic;
+  const ask = (req, data) => obs.call(req, data).catch(() => null);
+  const [s, r, mu] = await Promise.all([ask("GetStreamStatus"), ask("GetRecordStatus"), name ? ask("GetInputMute", { inputName: name }) : null]);
+  return {
+    ms: (s && s.outputActive && s.outputDuration) || 0,
+    bytes: (s && s.outputBytes) || 0,
+    skipped: (s && s.outputSkippedFrames) || 0,
+    total: (s && s.outputTotalFrames) || 0,
+    recording: !!(r && r.outputActive),
+    muted: mu ? !!mu.inputMuted : null,
+  };
+});
 handle("obsLists", async () => {
   try {
     return await obs.lists();
