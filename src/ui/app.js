@@ -289,7 +289,7 @@ setInterval(() => S && tab === "home" && !document.hidden && setText("tm", clock
 const liveTargets = () => (S.multi.enabled ? Object.entries(S.multi.targets).filter(([, x]) => x.on && x.hasKey) : []);
 function platState(k) {
   if (!S.obs.streaming) return ["", t("připraveno", "ready")];
-  if ((S.multi.failed || []).includes(k)) return ["err", t("spadlo", "failed")];
+  if ((S.multi.failed || []).includes(k)) return ["err", t("zkouším znovu", "retrying")];
   const x = S.multi.via === "server" && RS.mine && RS.mine.targets && RS.mine.targets[k];
   if (x && x.state !== "live") return ["err", RS_LABEL()[x.state] || ""];
   return ["run", t("běží", "live")];
@@ -523,7 +523,7 @@ let obsKbps = 0;
 let obsKbpsLoading = false;
 let RS = { reachable: null, live: 0, free: 0, total: 0, mine: { live: false, targets: {} } };
 const fmtK = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
-const RS_LABEL = () => ({ live: t("běží", "live"), retry: t("zkouším znovu", "retrying"), failed: t("spadlo", "failed"), starting: t("připojuje se", "connecting") });
+const RS_LABEL = () => ({ live: t("běží", "live"), retry: t("zkouším znovu", "retrying"), failed: t("zkouším znovu", "retrying"), starting: t("připojuje se", "connecting") });
 function paintRelay(st) {
   RS = { ...RS, ...st };
   document.querySelectorAll("[data-rs]").forEach((el) => {
@@ -533,7 +533,7 @@ function paintRelay(st) {
   const mine = (RS.mine && RS.mine.targets) || {};
   document.querySelectorAll("[data-rp]").forEach((el) => {
     const x = mine[el.dataset.rp];
-    const txt = x ? `${RS_LABEL()[x.state] || ""}${x.state === "retry" ? ` (${x.tries}/5)` : ""}` : "";
+    const txt = x ? `${RS_LABEL()[x.state] || ""}${x.state !== "live" && x.tries > 1 ? ` (${x.tries}.)` : ""}` : "";
     if (el.textContent !== txt) el.textContent = txt;
   });
 }
@@ -603,7 +603,7 @@ function tabStream() {
       .map(
         ([k, x]) => `<div class="plat">
       ${brand(k)}
-      <span class="pnm"><b>${esc(x.name)}</b>${m.via === "server" && x.on ? `<span class="muted small" data-rp="${k}" style="display:block"></span>` : ""}${(m.failed || []).includes(k) ? `<span class="bad">${t("Nepodařilo se připojit – zkontroluj klíč ke streamu. Ostatní platformy jedou dál.", "Couldn't connect – check the stream key. The other platforms keep going.")}</span>` : x.hasKey ? `<span class="okt">${ic("check")} ${t("klíč ke streamu uložený", "stream key saved")}</span>` : `<span class="muted small">${t("vlož klíč ke streamu", "paste the stream key")}</span>`}</span>
+      <span class="pnm"><b>${esc(x.name)}</b>${m.via === "server" && x.on ? `<span class="muted small" data-rp="${k}" style="display:block"></span>` : ""}${(m.failed || []).includes(k) ? `<span class="bad">${t("Nepřipojilo se, zkouším to znovu. Když to nepomůže, zkontroluj klíč ke streamu. Ostatní platformy jedou dál.", "Couldn't connect, retrying. If it doesn't help, check the stream key. The other platforms keep going.")}</span>` : x.hasKey ? `<span class="okt">${ic("check")} ${t("klíč ke streamu uložený", "stream key saved")}</span>` : `<span class="muted small">${t("vlož klíč ke streamu", "paste the stream key")}</span>`}</span>
       <button class="btn sm ghost" data-keyopen="${k}">${x.hasKey ? t("Změnit klíč", "Change key") : t("Vložit klíč", "Add key")}</button>
       <label class="switch"><input type="checkbox" data-plat="${k}" ${x.on ? "checked" : ""} ${x.hasKey ? "" : "disabled"} /><span></span></label>
     </div>

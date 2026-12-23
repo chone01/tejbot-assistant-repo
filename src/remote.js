@@ -220,7 +220,7 @@ function reportScenes() {
     // multistream bez klíčů: jen které platformy jsou zapnuté a mají klíč
     try {
       const v = multi.view();
-      st.multi = { enabled: !!v.enabled, platforms: Object.entries(v.targets).filter(([, t]) => t.on && t.hasKey).map(([k]) => k), missing: Object.entries(v.targets).filter(([, t]) => t.on && !t.hasKey).map(([k]) => k) };
+      st.multi = { enabled: !!v.enabled, failed: v.failed || [], platforms: Object.entries(v.targets).filter(([, t]) => t.on && t.hasKey).map(([k]) => k), missing: Object.entries(v.targets).filter(([, t]) => t.on && !t.hasKey).map(([k]) => k) };
     } catch {
       /* bez multistreamu */
     }
@@ -233,6 +233,14 @@ function reportScenes() {
 }
 obs.events.on("scenes", reportScenes);
 multi.events.on("saved", reportScenes);
+// platforma vypadla nebo se vrátila -> ať to panel v OBS ukáže
+let lastFailed = "";
+multi.events.on("status", () => {
+  const now = String(multi.view().failed || []);
+  if (now === lastFailed) return;
+  lastFailed = now;
+  reportScenes();
+});
 
 module.exports = {
   reportScenes,

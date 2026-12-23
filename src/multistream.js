@@ -1,13 +1,13 @@
 // Multistream: vysílání na víc platforem najednou.
 // Varianta A (zdarma): OBS posílá stream do Assistenta (rtmp://127.0.0.1) a Assistent ho beze změny
-// (bez přepočítávání videa) rozešle na všechny zapnuté platformy – jeden ffmpeg s výstupem „tee“.
+// (bez přepočítávání videa) rozešle na všechny zapnuté platformy (viz fanout.js).
 // Varianta B (Premium, připravujeme): OBS pošle stream na server TejBota a ten ho rozešle. Až bude server,
 // stačí v relayTarget() vrátit jeho adresu – zbytek (platformy, klíče, přepínání) zůstane stejný.
-const { spawn } = require("child_process");
 const { EventEmitter } = require("events");
 const config = require("./config");
 const obs = require("./obs");
 const relayclient = require("./relayclient");
+const fanout = require("./fanout");
 
 const events = new EventEmitter();
 const PORT = 19350;
@@ -81,64 +81,43 @@ const ourService = (cur) => {
   return Object.entries(cfg().targets || {}).some(([k, t]) => PLATFORMS[k] && t && t.key && set.key === t.key);
 };
 
-// tee: ve výstupech se escapuje \ | [ ]
-const teeEsc = (s) => String(s).replace(/([\\|[\]])/g, "\\$1");
-function outputs() {
-  return targets()
-    .map(([k, t]) => {
-      const server = String(t.server || PLATFORMS[k].server).replace(/\/+$/, "");
-      return `[f=flv:onfail=ignore]${teeEsc(`${server}/${t.key}`)}`;
-    })
-    .join("|");
-}
+const outputs = () => targets().map(([k, t]) => ({ id: k, url: `${String(t.server || PLATFORMS[k].server).replace(/\/+$/, "")}/${t.key}` }));
 
 function spawnRelay() {
   clearTimeout(restartTimer);
   if (!want || proc) return;
   const bin = ffmpegPath();
   if (!bin) return setStatus({ state: "error", detail: "ffmpeg" });
-  const args = ["-hide_banner", "-loglevel", "warning", "-listen", "1", "-i", `${LOCAL}/${LOCAL_KEY}`, "-map", "0", "-c", "copy", "-flvflags", "no_duration_filesize", "-f", "tee", outputs()];
-  const p = spawn(bin, args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+  const p = fanout.start({
+    bin,
+    input: `${LOCAL}/${LOCAL_KEY}`,
+    targets: outputs(),
+    // platformy, které teď nejedou (zkouší se znovu samy)
+    onFailed: (failed) => proc === p && setStatus({ failed }),
+    // první data od OBS = stream jede
+    onData: () => proc === p && !status.live && obs.state().streaming && setStatus({ state: "live", live: true }),
+    onExit: (code, last) => {
+      if (proc !== p) return; // ukončili jsme ho sami a už může běžet nový – starý nesmí přepsat jeho stav
+      proc = null;
+      // konec streamu v OBS ukončí i ffmpeg → znovu poslouchat na další stream
+      setStatus({ state: want ? "ready" : "off", live: false, failed: [], detail: code && code !== 255 ? last : "" });
+      if (want) restartTimer = setTimeout(spawnRelay, code ? 3000 : 500);
+    },
+    onError: (e) => {
+      if (proc !== p) return;
+      proc = null; // nespustil se (třeba ho blokuje antivir) -> bez tohohle by se to už nikdy nezkusilo znovu
+      setStatus({ state: "error", detail: String(e.message || e).slice(0, 200) });
+      if (want) restartTimer = setTimeout(spawnRelay, 10_000);
+    },
+  });
   proc = p;
   setStatus({ state: "ready", detail: "", live: false, failed: [] });
-  let last = "";
-  const hosts = targets().map(([k, t]) => [k, String(t.server || PLATFORMS[k].server).replace(/^rtmps?:\/\//, "").split(/[/:]/)[0]]);
-  p.stderr.on("data", (b) => {
-    const text = String(b);
-    const line = text.trim().split("\n").pop();
-    if (line) last = line.slice(0, 200);
-    // platforma, která se nepřipojila (ostatní jedou dál) – špatný klíč, výpadek…
-    for (const l of text.split("\n")) {
-      if (!/Slave .*(error|failed)/i.test(l)) continue;
-      const hit = hosts.find(([, h]) => h && l.includes(h));
-      if (hit && !status.failed.includes(hit[0])) setStatus({ failed: [...status.failed, hit[0]] });
-    }
-    // první data od OBS = stream jede
-    if (!status.live && obs.state().streaming) setStatus({ state: "live", live: true });
-  });
-  p.on("exit", (code) => {
-    if (proc !== p) return; // ukončili jsme ho sami a už může běžet nový – starý nesmí přepsat jeho stav
-    proc = null;
-    // konec streamu v OBS ukončí i ffmpeg → znovu poslouchat na další stream
-    setStatus({ state: want ? "ready" : "off", live: false, detail: code && code !== 255 ? last : "" });
-    if (want) restartTimer = setTimeout(spawnRelay, code ? 3000 : 500);
-  });
-  p.on("error", (e) => {
-    if (proc !== p) return;
-    proc = null; // nespustil se (třeba ho blokuje antivir) -> bez tohohle by se to už nikdy nezkusilo znovu
-    setStatus({ state: "error", detail: String(e.message || e).slice(0, 200) });
-    if (want) restartTimer = setTimeout(spawnRelay, 10_000);
-  });
 }
 
 function killRelay() {
   clearTimeout(restartTimer);
   if (proc) {
-    try {
-      proc.kill();
-    } catch {
-      /* už neběží */
-    }
+    proc.stop();
     proc = null;
   }
 }
@@ -392,6 +371,7 @@ obs.events.on("state", (st) => {
     setStatus({ state: proc || status.mode === "direct" || status.mode === "server" ? "ready" : status.state, live: false });
     relayclient.trackMine(false);
   }
+  if (!streaming && status.failed.length && (status.mode === "server" || !proc)) setStatus({ failed: [] });
   // stream skončil a během něj se měnilo nastavení -> teď ho použít
   // (jen když je OBS připojené: při výpadku spojení s OBS stream dál běží a přepojení by ho shodilo)
   if (now && wasStreaming && !streaming && pending) void sync().catch(() => {});
@@ -409,6 +389,11 @@ const liveViaUs = () => !!obs.state().streaming && (!!proc || status.mode === "d
 // stream přes server nezávisí na aplikaci (ukončení Assistenta ho neshodí)
 // při změně počtu na serveru se zkusí znovu získat místo
 relayclient.events.on("stats", (st) => {
+  // přes server: které platformy tam teď nejedou (ať to ví i panel v OBS)
+  if (status.mode === "server") {
+    const failed = Object.entries((st.mine && st.mine.targets) || {}).filter(([, x]) => x.state === "retry" || x.state === "failed").map(([k]) => k);
+    if (failed.join() !== status.failed.join()) setStatus({ failed });
+  }
   if (status.srv === "full" && st.free > 0 && serverWanted() && !obs.state().streaming) void sync().catch(() => {});
   events.emit("relay", st);
 });
